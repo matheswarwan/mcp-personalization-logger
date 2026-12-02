@@ -1,0 +1,227 @@
+/* Personalization response view (js/response-view.js): Event Explorer and popup. */
+.rv-tabs {
+  margin: 12px 0 4px;
+}
+
+.rv-tab-count {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 600 11px/16px var(--mono);
+}
+
+.rv-badge {
+  height: 15px;
+  margin-right: 6px;
+  padding: 0 4px;
+  font-size: 10px;
+}
+
+.rv-h {
+  margin: 12px 0 4px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-subtle);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.rv-note {
+  margin: 0 0 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.rv .kv dd .badge {
+  margin: 0 4px 4px 0;
+}
+
+.rv-json {
+  margin-left: -6px;
+}
+
+.rv-campaign {
+  margin: 10px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+}
+
+.rv-campaign-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.rv-recs-title {
+  margin: 8px 0 4px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.rv-recs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.rv-rec {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  font-size: 12px;
+}
+
+.rv-rec img,
+.rv-rec-noimg {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: 4px;
+  background: var(--bg-hover);
+}
+
+.rv-rec-name {
+  overflow-wrap: anywhere;
+}
+
+.rv-rec-name a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.rv-rec-name a:hover {
+  text-decoration: underline;
+}
+
+.rv-rec-price {
+  font-weight: 600;
+}
+
+.rv-rec-price s {
+  color: var(--text-subtle);
+  font-weight: 400;
+}
+
+.rv-rec-note {
+  color: var(--ok);
+}
+
+.rv-rec-meta {
+  color: var(--text-subtle);
+  font: 11px var(--mono);
+  overflow-wrap: anywhere;
+}
+
+/* Popup: narrower cards, and the view scrolls inside the expanded row. */
+.pp-expand .rv-tabs {
+  margin: 0 0 6px;
+}
+
+.pp-expand .rv {
+  max-height: 380px;
+  overflow: auto;
+}
+
+.pp-expand .rv-recs {
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 6px;
+}
+
+.pp-expand .rv-campaign {
+  background: var(--bg);
+}
+
+.pp-expand .rv .json-viewer {
+  max-height: none;
+}
+
+/* Data Cloud context */
+.rv-tab-count.rv-tab-count-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.rv-muted {
+  color: var(--text-subtle);
+  font-size: 12px;
+}
+
+.rv-mono {
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.rv-nowrap {
+  white-space: nowrap;
+}
+
+.rv-error {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--warn-soft);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+}
+
+.rv-error.rv-error-send {
+  border-color: var(--err-soft);
+  border-left-color: var(--err);
+}
+
+.rv-error-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.rv-error-msg {
+  font: 12px/1.45 var(--mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.rv-table {
+  width: 100%;
+  margin: 4px 0 8px;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.rv-table th {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border-strong);
+  color: var(--text-subtle);
+  font-weight: 600;
+  text-align: left;
+}
+
+.rv-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.rv-table tr.rv-current td {
+  background: var(--bg-selected);
+}
+
+.rv-table tr.rv-row-warn td {
+  color: var(--warn);
+}

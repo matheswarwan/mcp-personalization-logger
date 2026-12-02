@@ -1,6 +1,6 @@
 # Chrome Web Store listing: privacy practices
 
-Text for the Privacy practices tab, checked against how the code uses each permission (version 0.3.0). Update it when permissions or features change.
+Text for the Privacy practices tab, checked against how the code uses each permission (version 0.4.0). Update it when permissions or features change.
 
 ## Single purpose
 
@@ -34,11 +34,15 @@ Used to read the URLs of the developer's open tabs in SDK Tools: to pre-fill "Pa
 
 ### webRequest
 
-Reads requests the page sends to Marketing Cloud Personalization (evergage.com/api2/event/) and the Data Cloud Web SDK (c360a.salesforce.com/web/events/) to capture and decode the event payloads and their response status. Other requests are ignored. Data stays in local storage on the device.
+Reads requests the page sends to Marketing Cloud Personalization (evergage.com/api2/event/), the Data Cloud Web SDK (c360a.salesforce.com/web/events/) and Einstein Web Recommendations (collect.igodigital.com collect calls and recommendation click redirects, recs.igodigital.com) to capture and decode the event payloads and their response status. Other requests are ignored. Data stays in local storage on the device.
 
 ### storage, unlimitedStorage
 
 Captured events and SDK Tools settings are kept in chrome.storage.local on the device so the developer can review them in the popup and Event Explorer. The extension also keeps short notes on the last 15 page loads where SDK Tools was on (what it did there), for the Feedback page. unlimitedStorage prevents long test sessions from hitting the default quota. Nothing is sent off the device except a feedback report the developer chooses to send.
+
+### Content script in the page's own world
+
+A small script (js/response-capture.js) runs in the page's JavaScript world so it can hear the DOM events the Salesforce SDKs dispatch: evergage:onEventResponse (the campaigns a Personalization event returned) and the Data Cloud SDK's dataCloud:onBeforeEventSend and interactions:* events (sitemap match, SDK config, identity, consent and SDK errors). It only listens: it does not cancel or change those events, wrap page functions or send any request. What it reads is passed to the extension and stored locally next to the matching event. It never reads the Data Cloud authentication token.
 
 ### Host permission (<all_urls>)
 
@@ -50,6 +54,6 @@ No remote code is executed as part of the extension. Developers can choose to re
 
 ## Data usage
 
-Captured events and settings stay in the browser's local extension storage until the developer clears them. For Einstein Web Recommendations events this includes a copy of the page's `window._etmc` data (org ID, the email address the site passed to `setUserInfo`, email job and subscriber IDs), read only from pages that sent a collect request and stored only locally. The only data sent anywhere is a feedback report, and only when the developer fills in the Feedback page and clicks Send: their message, an optional email address, and (unless they untick it) technical details shown in full on the page before sending: extension version, browser user agent, SDK Tools settings (site names, SDK URLs, file sizes, no SDK code), the extension's active rules, and notes from recent page loads with SDK Tools on (page address without query string). Captured event payloads are never sent. Reports go to the developer's feedback endpoint on Cloudflare Workers and are used only to fix problems and plan features.
+Captured events and settings stay in the browser's local extension storage until the developer clears them. This includes, for Personalization events, the campaigns and recommended items the server returned (template code left out), and for Data Cloud events the SDK's context for that send (sitemap match, SDK config, identity and consent changes, SDK errors). For Einstein Web Recommendations events it includes a copy of the page's `window._etmc` data (org ID, the email address the site passed to `setUserInfo`, email job and subscriber IDs), read only from pages that sent a collect request and stored only locally. The only data sent anywhere is a feedback report, and only when the developer fills in the Feedback page and clicks Send: their message, an optional email address, and (unless they untick it) technical details shown in full on the page before sending: extension version, browser user agent, SDK Tools settings (site names, SDK URLs, file sizes, no SDK code), the extension's active rules, and notes from recent page loads with SDK Tools on (page address without query string). Captured event payloads are never sent. Reports go to the developer's feedback endpoint on Cloudflare Workers and are used only to fix problems and plan features.
 
 For the "Data usage" form: tick "Website content" and "Personally identifiable information" (only if the user types an email into Feedback); certify that data is not sold, not used for unrelated purposes, and not used for creditworthiness.

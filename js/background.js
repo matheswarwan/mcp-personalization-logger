@@ -1,4 +1,4 @@
-importScripts("sdk-config.js", "page-tools.js", "einstein.js");
+importScripts("sdk-config.js", "page-tools.js", "einstein.js", "responses.js", "dc-context.js");
 
 console.log("Background js loaded..");
 
@@ -231,14 +231,28 @@ function saveEvent(request, payload, statusCode, extra) {
     .catch((e) => {
       console.error("Failed to persist event", e);
     });
+
+  // After the event's own write is queued: a response or context that arrived first is
+  // written right away, and must find the event row.
+  if (isPayload[epocheDate].sdk === "evergage") rememberForResponse(request, hostName, epocheDate, payload);
+  if (isPayload[epocheDate].sdk === "data-cloud") rememberDcEvent(request, hostName, epocheDate, payload);
 }
 
-function finalizeRequest(requestId, statusCode) {
+function finalizeRequest(requestId, statusCode, redirectUrl) {
   const pending = pendingRequests.get(requestId);
   if (!pending) {
     return;
   }
   pendingRequests.delete(requestId);
+  if (pending.clickedOn) {
+    // A click on a recommendation: keep the page it was clicked on and where it led.
+    pending.clickedOn.then((clickedOn) => {
+      const click = { clickedOn: clickedOn || pending.request.initiator || "" };
+      if (redirectUrl) click.redirectUrl = redirectUrl;
+      saveEvent(pending.request, pending.payload, statusCode, { click });
+    });
+    return;
+  }
   if (pending.request.sdk === "einstein" && McpEinstein.collectInfo(pending.request.url)) {
     // Keep what _etmc holds on the page when the event was sent (org id, user_info,
     // email job / subscriber ids from an email click). Saved even if the read fails.
@@ -248,6 +262,175 @@ function finalizeRequest(requestId, statusCode) {
     return;
   }
   saveEvent(pending.request, pending.payload, statusCode);
+}
+
+/* ---------------- Event responses ---------------- */
+
+/**
+ * Personalization events logged in the last two minutes, per tab, waiting for the
+ * response that js/response-capture.js reads in the page. tabId -> [{ site, entryKey, payload, json, at }]
+ */
+const RESPONSE_WAIT_MS = 2 * 60 * 1000;
+const recentByTab = new Map();
+/** Responses that arrived before their event was logged. tabId -> [{ parsed, at }] */
+const earlyResponses = new Map();
+
+function pruneResponseMaps() {
+  const cutoff = Date.now() - RESPONSE_WAIT_MS;
+  for (const [tabId, record] of lastDcByTab) if (record.at < cutoff) lastDcByTab.delete(tabId);
+  for (const map of [recentByTab, earlyResponses, recentDcByTab, earlyDcContexts]) {
+    for (const [tabId, list] of map) {
+      const kept = list.filter((x) => x.at >= cutoff);
+      if (kept.length) map.set(tabId, kept);
+      else map.delete(tabId);
+    }
+  }
+}
+
+/** The best match for a response among a tab's logged events, removed from the list. */
+function takeMatch(list, parsed) {
+  let best = -1;
+  let bestScore = 0;
+  list.forEach((record, i) => {
+    const score = McpResponses.matchScore(record.payload, parsed.actionEvent, record.json);
+    // Ties go to the oldest event: responses come back in the order the events went out.
+    if (score > bestScore) {
+      best = i;
+      bestScore = score;
+    }
+  });
+  return best < 0 ? null : list.splice(best, 1)[0];
+}
+
+function rememberForResponse(request, site, entryKey, payload) {
+  const tabId = request.tabId;
+  if (!(tabId >= 0)) return;
+  pruneResponseMaps();
+  let json = null;
+  try {
+    json = JSON.stringify(payload);
+  } catch (_) {}
+  const record = { site, entryKey, payload, json, at: Date.now() };
+  const early = earlyResponses.get(tabId) || [];
+  for (let i = 0; i < early.length; i++) {
+    if (McpResponses.matchScore(payload, early[i].parsed.actionEvent, json)) {
+      const parsed = early.splice(i, 1)[0].parsed;
+      saveResponse(record, parsed);
+      return;
+    }
+  }
+  const list = recentByTab.get(tabId) || [];
+  list.push(record);
+  recentByTab.set(tabId, list.slice(-50));
+}
+
+function onEventResponse(tabId, text) {
+  const parsed = McpResponses.parseMessage(text);
+  if (!parsed || !(tabId >= 0)) return;
+  pruneResponseMaps();
+  const record = takeMatch(recentByTab.get(tabId) || [], parsed);
+  if (record) {
+    saveResponse(record, parsed);
+    return;
+  }
+  // The response can arrive before webRequest reports the request complete.
+  const early = earlyResponses.get(tabId) || [];
+  early.push({ parsed, at: Date.now() });
+  earlyResponses.set(tabId, early.slice(-20));
+}
+
+/**
+ * Stores detail (a response or Data Cloud context) under its own key and a short summary
+ * on the event entry as entry[field]. build(previous) returns { value, summary } from what
+ * is already stored under the key (null the first time).
+ */
+function saveEventDetail(record, key, field, build) {
+  storageWriteQueue = storageWriteQueue
+    .then(async () => {
+      const stored = await chrome.storage.local.get([record.site, key]);
+      const list = Array.isArray(stored[record.site]) ? stored[record.site] : [];
+      const row = list.find((r) => r && r[record.entryKey]);
+      if (!row) return; // Cleared in the meantime.
+      const { value, summary } = build(stored[key] || null);
+      row[record.entryKey][field] = Object.assign({ key }, summary);
+      await chrome.storage.local.set({
+        [key]: Object.assign({ site: record.site, entryKey: record.entryKey, receivedAt: Date.now() }, value),
+        [record.site]: list,
+      });
+    })
+    .catch((e) => console.error("Failed to save event " + field, e));
+}
+
+function saveResponse(record, parsed) {
+  const response = McpResponses.slimResponse(parsed.response);
+  saveEventDetail(record, McpResponses.storageKey(record.site, record.entryKey), "response", () => ({
+    value: { response },
+    summary: McpResponses.summarize(response, record.payload, parsed.size),
+  }));
+}
+
+/* Data Cloud: the page reports each send's context (matched by eventId) and failed sends. */
+
+/** Data Cloud events logged in the last two minutes, per tab: [{ site, entryKey, payload, at }] */
+const recentDcByTab = new Map();
+/** Contexts that arrived before their request was logged: tabId -> [{ context, at }] */
+const earlyDcContexts = new Map();
+/** The latest Data Cloud event logged from each tab, for errors reported after a send. */
+const lastDcByTab = new Map();
+
+function rememberDcEvent(request, site, entryKey, payload) {
+  const tabId = request.tabId;
+  if (!(tabId >= 0)) return;
+  pruneResponseMaps();
+  const record = { site, entryKey, payload, at: Date.now() };
+  lastDcByTab.set(tabId, record);
+  const early = earlyDcContexts.get(tabId) || [];
+  const i = early.findIndex((x) => McpDcContext.matches(payload, x.context));
+  if (i > -1) {
+    saveDcContext(record, early.splice(i, 1)[0].context);
+    return;
+  }
+  const list = recentDcByTab.get(tabId) || [];
+  list.push(record);
+  recentDcByTab.set(tabId, list.slice(-50));
+}
+
+function onDcContext(tabId, text) {
+  const context = McpDcContext.parseContext(text);
+  if (!context || !(tabId >= 0)) return;
+  pruneResponseMaps();
+  const list = recentDcByTab.get(tabId) || [];
+  const i = list.findIndex((r) => McpDcContext.matches(r.payload, context));
+  if (i > -1) {
+    saveDcContext(list.splice(i, 1)[0], context);
+    return;
+  }
+  const early = earlyDcContexts.get(tabId) || [];
+  early.push({ context, at: Date.now() });
+  earlyDcContexts.set(tabId, early.slice(-20));
+}
+
+function saveDcContext(record, context) {
+  saveEventDetail(record, McpDcContext.storageKey(record.site, record.entryKey), "dcContext", (prev) => {
+    // A failed send can be reported before the context is stored: keep it.
+    let value = context;
+    ((prev && prev.context && prev.context.exceptions) || []).forEach((e) => (value = McpDcContext.withException(value, e)));
+    return { value: { context: value }, summary: McpDcContext.summarize(value) };
+  });
+}
+
+/** A failed send: added to the latest Data Cloud event from the tab. */
+function onDcException(tabId, text) {
+  const exception = McpDcContext.parseException(text);
+  if (!exception || !(tabId >= 0)) return;
+  pruneResponseMaps();
+  const record = lastDcByTab.get(tabId);
+  if (!record) return;
+  saveEventDetail(record, McpDcContext.storageKey(record.site, record.entryKey), "dcContext", (prev) => {
+    const base = (prev && prev.context) || { eventIds: [], actionEvent: null, sitemap: null, config: null, log: [], exceptions: [] };
+    const value = McpDcContext.withException(base, exception);
+    return { value: { context: value }, summary: McpDcContext.summarize(value) };
+  });
 }
 
 /** Snapshot of window._etmc in the frame that sent an Einstein collect request, or null. */
@@ -285,6 +468,8 @@ chrome.webRequest.onBeforeRequest.addListener(
           sdk: sdkOf(request.url),
         },
         payload: payload,
+        // Einstein recommendation click: a navigation, so the tab still shows the page clicked on.
+        clickedOn: McpEinstein.clickInfo(request.url) ? clickedOnPage(request) : null,
       });
     } catch (e) {
       console.error("Failed to parse tracked event request", request.url, e);
@@ -292,6 +477,28 @@ chrome.webRequest.onBeforeRequest.addListener(
   },
   { urls: ["<all_urls>"] },
   ["requestBody"]
+);
+
+/** The page a recommendation was clicked on: the tab's URL before the navigation commits. */
+function clickedOnPage(request) {
+  if (!(request.tabId >= 0) || request.type !== "main_frame") return Promise.resolve(request.documentUrl || "");
+  return chrome.tabs
+    .get(request.tabId)
+    .then((tab) => {
+      const url = (tab && (tab.url || tab.pendingUrl)) || "";
+      // A link opened in a new tab has no earlier page there.
+      return /^https?:/.test(url) && !McpEinstein.clickInfo(url) ? url : "";
+    })
+    .catch(() => "");
+}
+
+// A recommendation click redirects to the item, so it never reaches onCompleted with its own URL.
+chrome.webRequest.onBeforeRedirect.addListener(
+  function (request) {
+    if (request.method !== "GET" || !McpEinstein.clickInfo(request.url)) return;
+    finalizeRequest(request.requestId, request.statusCode, request.redirectUrl);
+  },
+  { urls: ["<all_urls>"] }
 );
 
 chrome.webRequest.onCompleted.addListener(
@@ -677,6 +884,11 @@ chrome.webRequest.onBeforeRequest.addListener(
 chrome.tabs.onRemoved.addListener((tabId) => {
   clearTabBlockRules(tabId);
   forgetOpenSdkTab(tabId);
+  recentByTab.delete(tabId);
+  earlyResponses.delete(tabId);
+  recentDcByTab.delete(tabId);
+  earlyDcContexts.delete(tabId);
+  lastDcByTab.delete(tabId);
 });
 
 /**
@@ -734,6 +946,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: false, error: String(err && err.message ? err.message : err) })
       );
     return true;
+  }
+
+  if (type === "MCP_EVENT_RESPONSE") {
+    // From js/contentScript.js only: a page has no access to runtime messaging.
+    if (sender.id === chrome.runtime.id && sender.tab) onEventResponse(sender.tab.id, message.text);
+    return false;
+  }
+
+  if (type === "MCP_DC_CONTEXT" || type === "MCP_DC_EXCEPTION") {
+    if (sender.id === chrome.runtime.id && sender.tab) {
+      if (type === "MCP_DC_CONTEXT") onDcContext(sender.tab.id, message.text);
+      else onDcException(sender.tab.id, message.text);
+    }
+    return false;
   }
 
   if (type === "MCP_PAGE_DIAG") {

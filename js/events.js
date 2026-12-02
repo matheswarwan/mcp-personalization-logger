@@ -312,7 +312,7 @@
           if (!Number.isFinite(ts)) return;
 
           if (sdk === "einstein") {
-            bySite[site].push(einsteinEvent(site, key, index, ts, capturedAt, statusCode, payload, requestUrl, entry.etmc));
+            bySite[site].push(einsteinEvent(site, key, index, ts, capturedAt, statusCode, payload, requestUrl, entry.etmc, entry.click));
             total += 1;
             return;
           }
@@ -331,6 +331,10 @@
             itemAction: getItemAction(nestedPayload),
             pageUrl: getPageUrl(nestedPayload, requestUrl),
             pageType: getPageType(nestedPayload),
+            // Personalization response summary (campaigns served), when the page reported it.
+            response: entry.response && typeof entry.response === "object" ? entry.response : null,
+            // Data Cloud context summary (interaction, page type, SDK errors), shared by a batch's events.
+            dcContext: entry.dcContext && typeof entry.dcContext === "object" ? entry.dcContext : null,
             // A batch's nested events lose the batch's top level, so fall back to it.
             ...userFields(getUser(nestedPayload) || getUser(payload)),
           });
@@ -345,8 +349,9 @@
   }
 
   /** An Einstein Web Recommendations request as an explorer event. */
-  function einsteinEvent(site, key, index, ts, capturedAt, statusCode, payload, requestUrl, etmc) {
+  function einsteinEvent(site, key, index, ts, capturedAt, statusCode, payload, requestUrl, etmc, click) {
     const collect = Einstein ? Einstein.collectInfo(requestUrl) : null;
+    const isClick = !!(Einstein && Einstein.clickInfo && Einstein.clickInfo(requestUrl));
     let user = getUser(payload);
     const etmcInfo = etmc && etmc.value && typeof etmc.value === "object" ? etmc.value.user_info : null;
     if (!user && etmcInfo && etmcInfo.email) user = { key: "id:" + etmcInfo.email, label: String(etmcInfo.email), known: true };
@@ -362,11 +367,18 @@
       sdk: "einstein",
       action: Einstein ? Einstein.actionName(requestUrl) : "Einstein request",
       itemAction: Einstein ? Einstein.itemSummary(requestUrl, payload) : "",
-      pageUrl: (payload && !Array.isArray(payload) && payload.url) || (etmc && etmc.page) || requestUrl,
-      pageType: collect ? "collect: " + collect.endpoint : "recommendations",
+      pageUrl: isClick
+        ? (click && click.clickedOn) || (payload && payload.landingUrl) || requestUrl
+        : (payload && !Array.isArray(payload) && payload.url) || (etmc && etmc.page) || requestUrl,
+      pageType: collect
+        ? "collect: " + collect.endpoint
+        : isClick
+          ? "click: " + ((payload && payload.zone) || "recommendation")
+          : "recommendations",
       ...userFields(user),
     };
     if (etmc) event.etmc = etmc;
+    if (click) event.click = click;
     return event;
   }
 
@@ -376,6 +388,12 @@
 
   function userFields(user) {
     return { userKey: user ? user.key : "", userLabel: user ? user.label : "", userKnown: !!(user && user.known) };
+  }
+
+  /** Stored responses and Data Cloud context: read one at a time, never with the event lists. */
+  function isStoredDetailKey(key) {
+    const k = String(key);
+    return k.indexOf("__mcp_resp__") === 0 || k.indexOf("__mcp_ctx__") === 0;
   }
 
   function isFailed(event) {
@@ -402,6 +420,7 @@
     compareByTime,
     normalizeEvents,
     isFailed,
+    isStoredDetailKey,
     siteLabel,
     siteDetail,
     getUser,

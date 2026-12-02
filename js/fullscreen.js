@@ -12,6 +12,8 @@
     customFrom: null,
     customTo: null,
     selectedEventId: null,
+    // Event details tab: "payload", or "extra" (Response for Personalization, Context for Data Cloud).
+    detailTab: /^(extra|response)$/.test(readPref("mcpDetailTab", "payload")) ? "extra" : "payload",
     // Ticked events (ids), kept across filters and site changes.
     checked: new Set(),
     lastCheckedId: null,
@@ -101,10 +103,14 @@
     return n + " " + word + (n === 1 ? "" : "s");
   }
 
-  function getData() {
-    return new Promise((resolve) => {
-      chrome.storage.local.get(null, (items) => resolve(items || {}));
-    });
+  /** Everything but stored responses and Data Cloud context, which are read one at a time in their tab. */
+  async function getData() {
+    const local = chrome.storage.local;
+    if (typeof local.getKeys === "function") {
+      const keys = (await local.getKeys()).filter((k) => !McpEvents.isStoredDetailKey(k));
+      return (await local.get(keys)) || {};
+    }
+    return (await local.get(null)) || {};
   }
 
   function getRangeBounds() {
@@ -727,7 +733,7 @@
       `<span class="fs-event-time" title="${escapeHtml(moment(event.ts).format("YYYY-MM-DD HH:mm:ss.SSS"))}">${escapeHtml(moment(event.ts).format("HH:mm:ss.SSS"))}</span>` +
       `<span class="ex-col-status">${statusBadge(event.statusCode)}</span>` +
       `<span class="ex-col-src">${sourceBadge(event.sdk)}</span>` +
-      `<span class="ex-col-action"><span class="fs-event-action">${escapeHtml(event.action)}</span>${sub ? `<span class="fs-event-sub">${escapeHtml(sub)}</span>` : ""}</span>` +
+      `<span class="ex-col-action"><span class="fs-event-action">${escapeHtml(event.action)}</span>${sub || event.response || event.dcContext ? `<span class="fs-event-sub">${McpResponseView.badge(event)}${escapeHtml(sub)}</span>` : ""}</span>` +
       `<span class="ex-col-page fs-event-url" title="${escapeHtml(event.pageUrl || "")}">${escapeHtml(pagePath(event.pageUrl))}</span>` +
       "</div>"
     );
@@ -855,8 +861,12 @@
         })
         .join("") +
       "</dl>" +
-      einsteinDetail(event) +
-      '<div class="fs-json" id="fsJsonMount"></div>';
+      detailTabs(event);
+
+    if (McpResponseView.hasExtra(event) && state.detailTab === "extra") {
+      McpResponseView.render(document.getElementById("fsResponseMount"), event);
+      return;
+    }
 
     const viewer = new JSONViewer();
     document.getElementById("fsJsonMount").appendChild(viewer.getContainer());
@@ -870,12 +880,52 @@
     }
   }
 
+  /** Payload / Response tabs for Personalization events; the payload alone for others. */
+  function detailTabs(event) {
+    const payload = einsteinDetail(event) + '<div class="fs-json" id="fsJsonMount"></div>';
+    if (!McpResponseView.hasExtra(event)) return payload;
+    return (
+      McpResponseView.tabsHtml(event, state.detailTab) +
+      (state.detailTab === "extra" ? '<div id="fsResponseMount" class="rv"></div>' : payload)
+    );
+  }
+
+  /** A click on an Einstein recommendation: what the link recorded, decoded. */
+  function einsteinClickDetail(event) {
+    const p = event.payload || {};
+    const click = event.click || {};
+    let html = '<div class="ex-etmc">Recommendation click</div>';
+    if (p.undecoded) {
+      html += '<p class="ex-etmc-note">The link\'s token is not in the expected format, so it could not be decoded. It is in the payload below.</p>';
+    } else {
+      const rows = [
+        ["Rule", p.rule || "-"],
+        ["Item", p.item || "-"],
+        ["Position", p.position != null ? String(p.position) : "-"],
+        ["Zone", p.zone || "-"],
+        ["Page", p.page || "-"],
+        ["Landing URL", p.landingUrl || "-"],
+        ["Response id", p.responseId || "-"],
+      ];
+      html +=
+        '<p class="ex-etmc-note">Decoded from the link the visitor clicked (collect.igodigital.com/redirect/v3...). Position counts from 1 within the zone; the response id is shared by every item of one recommendations response.</p>' +
+        '<dl class="kv">' + rows.map((r) => `<dt>${escapeHtml(r[0])}</dt><dd>${escapeHtml(r[1])}</dd>`).join("") + "</dl>";
+    }
+    const where = [
+      ["Clicked on", click.clickedOn || "-"],
+      ["Redirected to", click.redirectUrl || (event.statusCode == null ? "The request failed" : "-")],
+    ];
+    html += '<dl class="kv">' + where.map((r) => `<dt>${escapeHtml(r[0])}</dt><dd>${escapeHtml(r[1])}</dd>`).join("") + "</dl>";
+    return html + '<div class="ex-etmc">Payload</div>';
+  }
+
   /**
    * Einstein Web Recommendations: the email and org fields collect.js keeps on _etmc, and
    * the whole _etmc snapshot read from the page when the event was sent.
    */
   function einsteinDetail(event) {
     if (event.sdk !== "einstein") return "";
+    if (McpEinstein.clickInfo(event.url)) return einsteinClickDetail(event);
     const fields = McpEinstein.emailFields(event.payload, event.etmc);
     let html = '<div class="ex-etmc">Einstein Web Recommendations</div>';
     if (fields.length) {
@@ -888,7 +938,7 @@
     if (!etmc) {
       html += McpEinstein.collectInfo(event.url)
         ? '<p class="ex-etmc-note">window._etmc was not read for this event (captured before this version, or the tab was gone).</p>'
-        : '<p class="ex-etmc-note">A recommendations request: the query parameters are below. The recommendations themselves are in the response, which the extension does not read.</p>';
+        : '<p class="ex-etmc-note">A recommendations request: the query parameters are below. The recommendations themselves are in the response, which the extension does not read; clicks on them are logged as Recommendation click events.</p>';
     } else if (!etmc.found) {
       html += `<p class="ex-etmc-note">window._etmc was not found on the page${etmc.error ? " (" + escapeHtml(etmc.error) + ")" : ""}.</p>`;
     } else {
@@ -976,27 +1026,39 @@
       });
     });
 
+    /** On the Response or Context tab, Copy JSON and Download take what it shows; otherwise the payload. */
+    async function shownJson(event) {
+      if (McpResponseView.hasExtra(event) && state.detailTab === "extra") return McpResponseView.loadExtra(event);
+      return { data: event.payload, kind: "event" };
+    }
+
     document.getElementById("BtnCopyJson").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
       const selected = findSelected();
       if (!selected) return;
       try {
-        await navigator.clipboard.writeText(JSON.stringify(selected.payload, null, 2));
-        flashElementLabel(e.currentTarget, "Copied");
+        const shown = await shownJson(selected);
+        if (!shown) return;
+        await navigator.clipboard.writeText(JSON.stringify(shown.data, null, 2));
+        flashElementLabel(btn, "Copied");
       } catch (err) {
         console.error("Copy failed", err);
       }
     });
 
-    document.getElementById("BtnDownloadJson").addEventListener("click", (e) => {
+    document.getElementById("BtnDownloadJson").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
       const selected = findSelected();
       if (!selected) return;
+      const shown = await shownJson(selected);
+      if (!shown) return;
       const stamp = moment(selected.ts).format("YYYYMMDD-HHmmss");
       downloadText(
-        JSON.stringify(selected.payload, null, 2),
-        "mcp-event-" + McpExport.slug(selected.action, "event") + "-" + stamp + ".json",
+        JSON.stringify(shown.data, null, 2),
+        "mcp-" + shown.kind + "-" + McpExport.slug(selected.action, "event") + "-" + stamp + ".json",
         "application/json"
       );
-      flashElementLabel(e.currentTarget, "Saved");
+      flashElementLabel(btn, "Saved");
     });
 
     document.getElementById("BtnCopyEventAgent").addEventListener("click", async (e) => {
@@ -1152,6 +1214,13 @@
       }).observe(chartEls.plot);
     }
     els.detail.addEventListener("click", (e) => {
+      const tab = e.target.closest("[data-detail-tab]");
+      if (tab) {
+        state.detailTab = tab.getAttribute("data-detail-tab") === "extra" ? "extra" : "payload";
+        writePref("mcpDetailTab", state.detailTab);
+        renderDetail(findSelected());
+        return;
+      }
       if (!e.target.closest("[data-only-user]")) return;
       const ev = findSelected();
       if (ev) setFacet("user", ev.userKey, ev.userLabel);

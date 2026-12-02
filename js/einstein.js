@@ -8,6 +8,10 @@
  * site's own first-party host (setFirstParty). Endpoints: track_page_view, track_cart,
  * track_conversion, track_wishlist, track_rating, update_item.
  * Recommendations are read from <org id>.recs.igodigital.com/a/v2/<org id>/<page>/recommend.(js|json).
+ * Each recommended item links through <org id>.collect.igodigital.com/redirect/v3<token>, which
+ * records the click and redirects to the item. The token is base64 of a signed Rails message
+ * ("<base64 Marshal string>--<signature>") whose string is JSON: n rule, u item, pp position
+ * (from 0), t zone, pn / w page, l landing URL, i id of the recommendations response, r and rp.
  */
 (function (root) {
   "use strict";
@@ -23,6 +27,7 @@
 
   const COLLECT_PATH = /^\/c2\/([^/]+)\/([a-z_]+)\/?$/;
   const RECS_PATH = /^\/a\/v2\/([^/]+)\/([^/]+)\/recommend\.(js|json)$/i;
+  const CLICK_PATH = /^\/redirect\/v3([A-Za-z0-9+/=_-]+)$/;
 
   function parse(url) {
     try {
@@ -60,8 +65,58 @@
     return { orgId: decodeURIComponent(m[1]), page: decodeURIComponent(m[2]), format: m[3].toLowerCase() };
   }
 
+  /** { orgId, token } for a click on a recommendation (the collect host's redirect), else null. */
+  function clickInfo(url) {
+    const u = typeof url === "string" ? parse(url) : null;
+    if (!u || !/^https?:$/.test(u.protocol) || !isIgodigitalHost(u.hostname, "collect")) return null;
+    const m = CLICK_PATH.exec(u.pathname);
+    if (!m) return null;
+    const first = u.hostname.split(".")[0];
+    return { orgId: /^\d+$/.test(first) ? first : "unknown", token: m[1] };
+  }
+
+  function base64Text(b64) {
+    let t = String(b64).replace(/-/g, "+").replace(/_/g, "/");
+    while (t.length % 4) t += "=";
+    return atob(t);
+  }
+
+  /**
+   * What a recommendation link records: { rule, item, position (from 1), zone, page,
+   * landingUrl, responseId, ... , raw }, or { undecoded: token } when the token is not
+   * the expected shape.
+   */
+  function decodeClick(url) {
+    const info = clickInfo(url);
+    if (!info) return null;
+    try {
+      const outer = base64Text(info.token);
+      const data = outer.split("--")[0];
+      const inner = base64Text(data);
+      const start = inner.indexOf("{");
+      const end = inner.lastIndexOf("}");
+      if (start < 0 || end < start) throw new Error("no JSON");
+      // The JSON is a Ruby string: its bytes are UTF-8.
+      const bytes = Uint8Array.from(inner.slice(start, end + 1), (c) => c.charCodeAt(0));
+      const raw = JSON.parse(new TextDecoder().decode(bytes));
+      const pos = Number(raw.pp);
+      return {
+        rule: raw.n != null ? String(raw.n) : "",
+        item: raw.u != null ? String(raw.u) : "",
+        position: Number.isFinite(pos) ? pos + 1 : null,
+        zone: raw.t != null ? String(raw.t) : "",
+        page: raw.pn != null ? String(raw.pn) : raw.w != null ? String(raw.w) : "",
+        landingUrl: raw.l != null ? String(raw.l) : "",
+        responseId: raw.i != null ? String(raw.i) : "",
+        raw,
+      };
+    } catch (_) {
+      return { undecoded: info.token.slice(0, 2000) };
+    }
+  }
+
   function isEinsteinRequest(url) {
-    return !!(collectInfo(url) || recsInfo(url));
+    return !!(collectInfo(url) || recsInfo(url) || clickInfo(url));
   }
 
   /**
@@ -71,6 +126,7 @@
   function extractPayload(url) {
     const u = parse(url);
     if (!u) throw new Error("Bad URL");
+    if (clickInfo(url)) return decodeClick(url);
     if (collectInfo(url)) {
       const raw = u.searchParams.get("payload");
       if (raw == null) return {};
@@ -90,7 +146,7 @@
 
   /** Site key suffix for the Explorer's site list, e.g. "Einstein Recs (org: 546002015)". */
   function hostKeyDetail(url) {
-    const info = collectInfo(url) || recsInfo(url);
+    const info = collectInfo(url) || recsInfo(url) || clickInfo(url);
     return "Einstein Recs (org: " + (info ? info.orgId : "unknown") + ")";
   }
 
@@ -100,6 +156,7 @@
     if (c) return COLLECT_ENDPOINTS[c.endpoint] || c.endpoint;
     const r = recsInfo(url);
     if (r) return "Recommendations: " + r.page;
+    if (clickInfo(url)) return "Recommendation click";
     return "Einstein request";
   }
 
@@ -107,6 +164,9 @@
   function itemSummary(url, payload) {
     const p = payload && typeof payload === "object" ? payload : {};
     const c = collectInfo(url);
+    if (!c && clickInfo(url)) {
+      return [p.item ? "item " + p.item : "", p.position ? "position " + p.position : "", p.zone].filter(Boolean).join(" · ");
+    }
     if (!c) {
       const r = recsInfo(url);
       if (!r) return "";
@@ -203,6 +263,8 @@
     COLLECT_ENDPOINTS,
     collectInfo,
     recsInfo,
+    clickInfo,
+    decodeClick,
     isEinsteinRequest,
     extractPayload,
     hostKeyDetail,

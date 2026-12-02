@@ -55,6 +55,10 @@
       if (/^\/c2\/[^/]+\/[a-z_]+\/?$/.test(parsed.pathname) && parsed.searchParams.has("payload")) {
         parsed.searchParams.set("payload", "DECODED_BELOW");
       }
+      // Einstein recommendation clicks carry an encoded token in the path.
+      if (/^\/redirect\/v3./.test(parsed.pathname) && /(^|\.)collect\.igodigital\.com$/.test(parsed.hostname)) {
+        parsed.pathname = "/redirect/v3DECODED_BELOW";
+      }
       return decodeURIComponent(parsed.toString());
     } catch (_) {
       return String(url);

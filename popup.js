@@ -2,7 +2,16 @@
   const MAX_ROWS = 50;
   const ALL = "__all__";
 
-  const state = { events: [], sites: [], site: ALL, open: null, decoded: null };
+  const state = { events: [], sites: [], site: ALL, open: null, decoded: null, tab: readTab() };
+
+  /** Payload, or "extra" (Response for Personalization, Context for Data Cloud); kept between popup openings. */
+  function readTab() {
+    try {
+      return /^(extra|response)$/.test(localStorage.getItem("mcpPopupTab") || "") ? "extra" : "payload";
+    } catch (_) {
+      return "payload";
+    }
+  }
 
   const els = {
     list: document.getElementById("eventList"),
@@ -56,8 +65,14 @@
     viewer.showJSON(data);
   }
 
-  function getData() {
-    return new Promise((resolve) => chrome.storage.local.get(null, (items) => resolve(items || {})));
+  /** Everything but stored responses and Data Cloud context, which are read one at a time in their tab. */
+  async function getData() {
+    const local = chrome.storage.local;
+    if (typeof local.getKeys === "function") {
+      const keys = (await local.getKeys()).filter((k) => !McpEvents.isStoredDetailKey(k));
+      return (await local.get(keys)) || {};
+    }
+    return (await local.get(null)) || {};
   }
 
   async function renderSdkStatus() {
@@ -106,13 +121,17 @@
           : `<span class="badge ${ok ? "badge-ok" : "badge-err"}">${escapeHtml(e.statusCode)}</span>`;
       const open = state.open === e.id;
       const sub = [McpEvents.siteLabel(e.site), e.itemAction, e.pageType].filter(Boolean).join(" · ");
+      const tabbed = open && McpResponseView.hasExtra(e);
       return (
         `<button type="button" class="pp-row${failed ? " error" : ""}" role="listitem" aria-expanded="${open}" data-id="${escapeHtml(e.id)}" title="${escapeHtml(moment(e.ts).format("YYYY-MM-DD HH:mm:ss.SSS"))}">` +
         `<span class="pp-time">${escapeHtml(moment(e.ts).format("HH:mm:ss"))}</span>${badge}` +
-        `<span class="pp-main"><span class="pp-action"><span class="badge badge-src pp-src" data-sdk="${escapeHtml(e.sdk || "evergage")}" title="${escapeHtml(McpEinstein.sdkLabel(e.sdk))}">${escapeHtml(McpEinstein.sdkShort(e.sdk))}</span>${escapeHtml(e.action)}</span><span class="pp-sub">${escapeHtml(sub)}</span></span>` +
+        `<span class="pp-main"><span class="pp-action"><span class="badge badge-src pp-src" data-sdk="${escapeHtml(e.sdk || "evergage")}" title="${escapeHtml(McpEinstein.sdkLabel(e.sdk))}">${escapeHtml(McpEinstein.sdkShort(e.sdk))}</span>${escapeHtml(e.action)}</span><span class="pp-sub">${McpResponseView.badge(e)}${escapeHtml(sub)}</span></span>` +
         "</button>" +
         (open
-          ? `<div class="pp-expand"><div class="pp-expand-actions"><button type="button" class="btn btn-sm" data-act="explorer">Open in Explorer</button><button type="button" class="btn btn-sm" data-act="copy">Copy JSON</button></div><div class="pp-json"></div></div>`
+          ? `<div class="pp-expand"><div class="pp-expand-actions"><button type="button" class="btn btn-sm" data-act="explorer">Open in Explorer</button><button type="button" class="btn btn-sm" data-act="copy">Copy JSON</button></div>` +
+            (tabbed ? McpResponseView.tabsHtml(e, state.tab) : "") +
+            (tabbed && state.tab === "extra" ? '<div class="rv pp-response"></div>' : '<div class="pp-json"></div>') +
+            "</div>"
           : "")
       );
     });
@@ -124,6 +143,8 @@
     const openEvent = events.find((e) => e.id === state.open);
     const mount = els.list.querySelector(".pp-json");
     if (openEvent && mount) showJson(mount, openEvent.payload || {});
+    const responseMount = els.list.querySelector(".pp-response");
+    if (openEvent && responseMount) McpResponseView.render(responseMount, openEvent);
   }
 
   async function init() {
@@ -202,9 +223,24 @@
         const hash = new URLSearchParams({ site: event.site, event: event.id }).toString();
         openPage("fullscreen.html#" + hash);
       } else if (act.dataset.act === "copy") {
-        await navigator.clipboard.writeText(JSON.stringify(event.payload, null, 2));
+        let data = event.payload;
+        if (McpResponseView.hasExtra(event) && state.tab === "extra") {
+          const shown = await McpResponseView.loadExtra(event);
+          if (!shown) return;
+          data = shown.data;
+        }
+        await navigator.clipboard.writeText(JSON.stringify(data, null, 2));
         flash(act, "Copied");
       }
+      return;
+    }
+    const tab = e.target.closest("[data-detail-tab]");
+    if (tab) {
+      state.tab = tab.getAttribute("data-detail-tab") === "extra" ? "extra" : "payload";
+      try {
+        localStorage.setItem("mcpPopupTab", state.tab);
+      } catch (_) {}
+      renderList();
       return;
     }
     const row = e.target.closest(".pp-row");

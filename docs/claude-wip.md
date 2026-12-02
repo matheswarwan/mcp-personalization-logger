@@ -1,7 +1,14 @@
 # Work in progress
 
+## 0.4.0 (2026-12-02): responses, Data Cloud context, Einstein clicks
+- Committed on main and packaged (`dist/interaction-studio-mcp-logger-v0.4.0.zip`), not yet uploaded. Includes the Einstein Web Recommendations work (feedback #1002) and everything in 0.3.0, which was never uploaded. No new permissions; adds `minimum_chrome_version` 111 and a MAIN-world content script (store note in docs/chrome-web-store.md).
+- Response tab in the Explorer and the popup (shared `js/response-view.js`), "N campaigns" badge on rows. Unit 63/63 (`tests/responses.test.mjs`, 8 new), smoke 13/13, live check on meublesrd.com (4 campaigns, 12 products, no page errors).
+- Data Cloud Context tab (2026-12-02): `js/dc-context.js`, Context tab and badges in Explorer and popup. Unit 70/70 (`tests/dc-context.test.mjs`, 7 new), smoke 13/13, live on shop.canon.ca. Fixed: detail that arrived before its event was logged was dropped (write order in `saveEvent`).
+- Einstein (chatters.ca, 2026-12-02): collect calls are image pixels (202, GIF), nothing to read; chatters' carousels are Athos Commerce, not Einstein. Recommendation clicks are now logged and decoded (unit 73/73, 3 new; checked with a local site). Possible next: read `recommend.json` responses with a fetch/XHR wrapper.
+- Not done yet: campaign filter / group by in the Explorer, responses in exports, iframes (scripts run in the top frame only), explain data (needs a signed-in Personalization session to see its shape), Einstein recommend.json responses.
+
 ## Feedback #1002 (2026-11-17): Einstein Web Recommendations
-- Branch `einstein-recs-1002`, PR open. Not packaged, version not bumped (0.3.0 still not uploaded; the user decides whether this goes into 0.3.0 or a later version).
+- Merged (PR #3); ships in 0.4.0.
 - Captures collect.igodigital.com collect calls (and first-party /c2/ calls) plus recs.igodigital.com recommendation requests; keeps a `window._etmc` snapshot per collect event; Source badge IS / DC / EWR on rows (Explorer, popup), Source filter and group-by; Einstein section in event details; `_etmc` in exports (email masked, job ids kept) and Tools > Read SDK info.
 - Unit tests 55/55 (`tests/einstein.test.mjs`, 8 new). Not checked in a browser: the Jetson's llama-server (4.5 GB) leaves under 600 MB free, so mem-guard kills Chrome. Check on chatters.ca (org 546002015) once a browser can run: collect events appear, `_etmc` snapshot present, an email link (`?j=..&sfmc_sub=..&l=..&u=..&jb=..&mid=..`) fills the job fields.
 - D1 row #1002 not yet marked (no version decided).

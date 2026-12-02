@@ -25,9 +25,28 @@ Both `GET` requests with an encoded payload and `POST` requests with form data o
 
 <img src="gitImages/popup.png" alt="Popup with recent events" width="320"/>
 
+## Personalization responses
+
+For Personalization events, the event details in the Event Explorer and in the popup (click a row) have a **Payload** and a **Response** tab; **Copy JSON** copies whichever is shown. The Response tab shows what `/api2/event/` returned: the result (`errorCode`), the user the server resolved (flagged when it differs from the anonymous id sent), the content zones the event asked for and which ones a campaign filled, one card per campaign (campaign, experience, user group with Control highlighted, content zone, template, recipe) with its recommended products or categories, and the raw response. Events with campaigns show a "N campaigns" badge in both lists.
+
+The extension reads the response in the page: a small script listens for the SDK's `evergage:onEventResponse` event, which carries the parsed response and the event it answers. It does not change the event or wrap any page function. Template code (`compiledCampaignTemplates` bundles, 20-50 KB each) is left out when the response is saved, and responses are stored apart from the event list and read only when you open the tab. Responses are captured in tabs loaded after the extension is installed or updated; requests that failed and calls the SDK sends without waiting for a reply (campaign stats) have none. Chrome 111 or later.
+
+## Data Cloud context
+
+For Data Cloud Web SDK events, the second tab is **Context**: what the SDK knew when it sent the request.
+
+- **SDK errors:** errors the SDK reported (`interactions:onException`), such as a sitemap custom function that found nothing on the page ("getValue for Color failed on product..."), and failed sends with the server's reply. Rows show a "N SDK errors" or "send failed" badge.
+- **Interaction:** the interaction before the SDK mapped it (name, page type, catalog object, line items, user attributes, consents).
+- **Sent to Data Cloud:** the events the SDK built from it in this request, with the current row highlighted.
+- **Sitemap:** the page type that matched (flagged when none did and the default page config applied), the sitemap's page types, and the matched page type's listeners with whether each selector was found.
+- **SDK log on this page:** initialisation, sitemap, identity and consent changes, and errors, with times relative to the send.
+- **SDK config:** endpoint, app source id, cookie domain, consents, rate limiting and time tracking.
+
+It comes from the same page script as Personalization responses, which only listens to the SDK's `interactions:*` and `dataCloud:*` events, and is matched to the request by the events' `eventId`. The `/web/events/` reply itself is empty (HTTP 204), and the authentication token the SDK fetches is never read.
+
 ## Einstein Web Recommendations
 
-Sites that use Marketing Cloud Engagement's Einstein Web Recommendations load `//<MID>.collect.igodigital.com/collect.js` and call `_etmc.push([...])` (`setOrgId`, `setUserInfo`, `trackPageView`, `trackCart`, `trackConversion`, `trackWishlist`, `trackRating`, `updateItem`). collect.js sends each one as an image request to `nova.collect.igodigital.com/c2/<MID>/<track_page_view|track_cart|...>?payload=<JSON>` (or to the site's own host after `setFirstParty`). The extension logs those requests with the decoded payload, and logs recommendation requests to `<MID>.recs.igodigital.com/a/v2/<MID>/<page>/recommend.json` (or `.js`) with their query parameters (the recommendations themselves are in the response, which the extension does not read). chatters.ca is an example site.
+Sites that use Marketing Cloud Engagement's Einstein Web Recommendations load `//<MID>.collect.igodigital.com/collect.js` and call `_etmc.push([...])` (`setOrgId`, `setUserInfo`, `trackPageView`, `trackCart`, `trackConversion`, `trackWishlist`, `trackRating`, `updateItem`). collect.js sends each one as an image request to `nova.collect.igodigital.com/c2/<MID>/<track_page_view|track_cart|...>?payload=<JSON>` (or to the site's own host after `setFirstParty`). The extension logs those requests with the decoded payload, and logs recommendation requests to `<MID>.recs.igodigital.com/a/v2/<MID>/<page>/recommend.json` (or `.js`) with their query parameters (the recommendations themselves are in the response, which the extension does not read). Clicks on recommendations are logged too: each recommended item links through `<MID>.collect.igodigital.com/redirect/v3...`, and the extension decodes that link into the rule (such as MostPopular), item, position in the zone, zone, page and landing URL, and keeps the page it was clicked on and where it redirected. chatters.ca is an example site.
 
 When a collect request is sent, the extension also reads `window._etmc` on that page and keeps a copy with the event: the org ID, `user_info` (the email given to `setUserInfo`), and, when the visitor came from a Marketing Cloud email link, `email_job_id`, `email_subscriber_id`, `email_list_id`, `email_job_batch_id`, `email_landing_url_id` and `mid` (from the link's `j`, `sfmc_sub`, `l`, `jb`, `u` and `mid` parameters). The event details show these fields first, then the whole `_etmc` copy and the payload. Tools > **Read SDK info** shows the page's current `_etmc` as well.
 

@@ -2,9 +2,10 @@
   "manifest_version": 3,
   "name": "Interaction Studio (MCP) Logger",
   "description": "This add-on logs all events that are sent to Salesforce's Marketing Cloud Personalization server and stores it in local storage.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": "mathes.btech@gmail.com",
-  "version_name": "0.3.0",
+  "version_name": "0.4.0",
+  "minimum_chrome_version": "111",
   "icons": {
     "16": "/images/cloud/cloud-16.png",
     "32": "/images/cloud/cloud-32.png",
@@ -43,6 +44,16 @@
         "js/contentScript.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "js/response-capture.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
     }
   ]
 }

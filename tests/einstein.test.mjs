@@ -154,3 +154,59 @@ test("exports name Einstein, shorten its payload URL and mask the _etmc email bu
     assert.doesNotMatch(md, /jane@example\.com/);
   }
 });
+
+// A recommendation link as igodigital builds it: base64("<base64 Ruby Marshal string>--<signature>").
+function clickUrl(org, fields) {
+  const json = Buffer.from(JSON.stringify(fields), "utf8");
+  const marshal = Buffer.concat([Buffer.from([4, 8, 0x49, 0x22, 1, json.length & 0xff]), json, Buffer.from([6, 0x3a, 6, 0x45, 0x54])]);
+  const token = Buffer.from(marshal.toString("base64") + "--" + "ab12".repeat(16)).toString("base64");
+  return "https://" + org + ".collect.igodigital.com/redirect/v3" + token;
+}
+
+const CLICK = { n: "MostPopular", u: "196010013~1", r: 2000047369, pp: 1, rp: 1, i: "6ee3", w: "Home", l: "https://www.example.ca/detangler?source=igodigital", t: "igdrec_1", pn: "home" };
+
+test("clickInfo recognises recommendation links on the collect host only", () => {
+  const url = clickUrl("546002015", CLICK);
+  assert.deepEqual(W.clickInfo(url).orgId, "546002015");
+  assert.ok(W.isEinsteinRequest(url));
+  assert.equal(W.collectInfo(url), null);
+  assert.equal(W.clickInfo("https://www.example.ca/redirect/v3abc"), null);
+  assert.equal(W.clickInfo("https://546002015.collect.igodigital.com/redirect/v2abc"), null);
+  assert.equal(W.hostKeyDetail(url), "Einstein Recs (org: 546002015)");
+  assert.equal(W.actionName(url), "Recommendation click");
+});
+
+test("decodeClick reads rule, item, position, zone, page and landing URL", () => {
+  const p = W.extractPayload(clickUrl("546002015", CLICK));
+  assert.equal(p.rule, "MostPopular");
+  assert.equal(p.item, "196010013~1");
+  assert.equal(p.position, 2);
+  assert.equal(p.zone, "igdrec_1");
+  assert.equal(p.page, "home");
+  assert.equal(p.landingUrl, "https://www.example.ca/detangler?source=igodigital");
+  assert.equal(p.responseId, "6ee3");
+  assert.equal(p.raw.r, 2000047369);
+  assert.equal(W.itemSummary(clickUrl("1", CLICK), p), "item 196010013~1 · position 2 · igdrec_1");
+  // UTF-8 inside the Ruby string.
+  assert.equal(W.decodeClick(clickUrl("1", { ...CLICK, n: "Récemment vus" })).rule, "Récemment vus");
+  // Not the expected shape: kept as is.
+  assert.deepEqual(W.decodeClick("https://1.collect.igodigital.com/redirect/v3garbage"), { undecoded: "garbage" });
+});
+
+test("normalizeEvents shows a click on the page it was clicked on", () => {
+  const url = clickUrl("546002015", CLICK);
+  const payload = W.extractPayload(url);
+  const click = { clickedOn: "https://www.example.ca/", redirectUrl: CLICK.l };
+  const raw = {
+    "www.example.ca | Einstein Recs (org: 546002015)": [
+      { "1000-1000": { url, payload, datetime: 1000, eventTime: 1000, statusCode: 302, sdk: "einstein", click } },
+    ],
+  };
+  const ev = E.normalizeEvents(raw).bySite["www.example.ca | Einstein Recs (org: 546002015)"][0];
+  assert.equal(ev.action, "Recommendation click");
+  assert.equal(ev.pageUrl, "https://www.example.ca/");
+  assert.equal(ev.pageType, "click: igdrec_1");
+  assert.equal(ev.click.redirectUrl, CLICK.l);
+  assert.equal(E.isFailed(ev), false);
+  assert.equal(X.shortenRequestUrl(url), "https://546002015.collect.igodigital.com/redirect/v3DECODED_BELOW");
+});

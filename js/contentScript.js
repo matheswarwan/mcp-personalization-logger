@@ -3,6 +3,24 @@
 // that never load it (injectWhenMissing), and writes notes to the page's console while SDK Tools is on, so it is clear the
 // session runs replaced SDK code (or why it does not). The same notes go to
 // the background as a page report, which Feedback sends along.
+// js/response-capture.js (page world) sends Personalization responses and Data Cloud
+// context as JSON strings; the background matches each one to the logged event.
+[
+  ["mcp-logger:event-response", "MCP_EVENT_RESPONSE"],
+  ["mcp-logger:dc-context", "MCP_DC_CONTEXT"],
+  ["mcp-logger:dc-exception", "MCP_DC_EXCEPTION"],
+].forEach(([name, type]) => {
+  document.addEventListener(name, function (e) {
+    const text = e && e.detail;
+    if (typeof text !== "string" || !text || text.length > 4 * 1024 * 1024) return;
+    try {
+      chrome.runtime.sendMessage({ type, text }, () => void chrome.runtime.lastError);
+    } catch (_) {
+      // Extension reloaded or context gone.
+    }
+  });
+});
+
 (function () {
   const TAG = "%c MCP Logger %c ";
   const TAG_STYLE = "background:#0b6aa2;color:#fff;border-radius:3px;font-weight:bold";
