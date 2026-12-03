@@ -1,6 +1,6 @@
 # Project context: Interaction Studio (MCP) Logger
 
-Chrome MV3 extension, version 0.2.0 live in the Chrome Web Store (2026-11-06); 0.4.0 (Tools page, Einstein, responses, Data Cloud context, Einstein clicks) packaged in dist/, not yet uploaded; 0.3.0 was never uploaded.
+Chrome MV3 extension, version 0.4.0 live in the Chrome Web Store (2026-12-02): Tools page, Einstein, responses, Data Cloud context, Einstein clicks. 0.3.0 was never uploaded.
 Logs and decodes events sent to Marketing Cloud Personalization (Evergage, `evergage.min.js`) and the Data Cloud Web SDK (`c360a.min.js`), and offers SDK Tools to swap or edit the SDK on chosen sites.
 User-facing docs: `readme.md`. Store listing notes: `docs/chrome-web-store.md`.
 

@@ -1,7 +1,7 @@
 # Work in progress
 
 ## 0.4.0 (2026-12-02): responses, Data Cloud context, Einstein clicks
-- Committed on main and packaged (`dist/interaction-studio-mcp-logger-v0.4.0.zip`), not yet uploaded. Includes the Einstein Web Recommendations work (feedback #1002) and everything in 0.3.0, which was never uploaded. No new permissions; adds `minimum_chrome_version` 111 and a MAIN-world content script (store note in docs/chrome-web-store.md).
+- Live in the Chrome Web Store (2026-12-02), `dist/interaction-studio-mcp-logger-v0.4.0.zip`. Includes the Einstein Web Recommendations work (feedback #1002) and everything in 0.3.0, which was never uploaded. No new permissions; adds `minimum_chrome_version` 111 and a MAIN-world content script (store note in docs/chrome-web-store.md).
 - Response tab in the Explorer and the popup (shared `js/response-view.js`), "N campaigns" badge on rows. Unit 63/63 (`tests/responses.test.mjs`, 8 new), smoke 13/13, live check on meublesrd.com (4 campaigns, 12 products, no page errors).
 - Data Cloud Context tab (2026-12-02): `js/dc-context.js`, Context tab and badges in Explorer and popup. Unit 70/70 (`tests/dc-context.test.mjs`, 7 new), smoke 13/13, live on shop.canon.ca. Fixed: detail that arrived before its event was logged was dropped (write order in `saveEvent`).
 - Einstein (chatters.ca, 2026-12-02): collect calls are image pixels (202, GIF), nothing to read; chatters' carousels are Athos Commerce, not Einstein. Recommendation clicks are now logged and decoded (unit 73/73, 3 new; checked with a local site). Possible next: read `recommend.json` responses with a fetch/XHR wrapper.
@@ -14,10 +14,10 @@
 - D1 row #1002 not yet marked (no version decided).
 
 ## State (2026-11-13)
-- 0.2.0 is live in the Chrome Web Store.
+- 0.2.0 was live in the Chrome Web Store until 0.4.0.
 - 0.3.0 committed and packaged (`dist/interaction-studio-mcp-logger-v0.3.0.zip`), not yet uploaded: Tools page (feedback #1001 decoder in Explorer and popup, plus user asks: Inject SDK & open page, SDK info, clear cookies). Adds the `cookies` permission; justification in docs/chrome-web-store.md.
 - Checked live with the real Data Cloud and Personalization SDKs (see claude-context.md). Unit 47/47, Tools E2E 16/16 (five runs in a row), SDK Tools E2E 30/30, smoke 13/13.
-- Next: upload 0.3.0 to the Chrome Web Store.
+- 0.3.0 was never uploaded; its changes shipped in 0.4.0.
 
 ## Shipped in 0.2.0
 - SDK Tools injects the SDK into listed pages that never load it (Redirect and Edit), with a per-tab block so a late page SDK does not run twice. Setting `injectWhenMissing`, checkbox under Sites.
