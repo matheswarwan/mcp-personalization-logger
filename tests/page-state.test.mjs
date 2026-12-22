@@ -18,11 +18,22 @@ async function collect(win, settings) {
   }
 }
 
-test("capture is off by default and settings are cleaned", () => {
+test("capture is on by default, a saved switch is kept, and settings are cleaned", () => {
   const s = P.mergeSettings(null);
-  assert.equal(P.isOn(s), false);
-  assert.deepEqual(s.dataLayer.names, ["dataLayer"]);
-  assert.equal(s.cookies, "off");
+  assert.equal(P.isOn(s), true);
+  assert.deepEqual(s, {
+    dataLayer: { enabled: true, names: ["dataLayer"] },
+    sdk: true,
+    cookies: "sdk",
+    watches: [],
+    screenshot: { enabled: true, keep: 200, delayMs: 500 },
+  });
+  const off = P.mergeSettings({ dataLayer: { enabled: false }, sdk: false, cookies: "off", screenshot: { enabled: false, delayMs: 0 } });
+  assert.equal(P.isOn(off), false);
+  assert.equal(off.screenshot.delayMs, 0);
+  assert.equal(P.mergeSettings({ screenshot: { delayMs: 99999 } }).screenshot.delayMs, 5000);
+  assert.equal(P.mergeSettings({ screenshot: { delayMs: "" } }).screenshot.delayMs, 500);
+  assert.equal(P.mergeSettings({ screenshot: { delayMs: -5 } }).screenshot.delayMs, 0);
   const t = P.mergeSettings({
     dataLayer: { enabled: true, names: ["window.digitalData", "bad name", "fn()"] },
     cookies: "everything",
@@ -30,11 +41,11 @@ test("capture is off by default and settings are cleaned", () => {
     screenshot: { enabled: true, keep: 5 },
   });
   assert.deepEqual(t.dataLayer.names, ["digitalData"]);
-  assert.equal(t.cookies, "off");
+  assert.equal(t.cookies, "sdk");
   assert.deepEqual(t.watches, ["a.b", 'utag.data.page_type']);
   assert.equal(t.screenshot.keep, 10);
   assert.equal(P.isOn(t), true);
-  assert.equal(P.needsPage(P.mergeSettings({ cookies: "sdk" })), false);
+  assert.equal(P.needsPage(P.mergeSettings({ dataLayer: { enabled: false }, sdk: false, cookies: "sdk" })), false);
 });
 
 test("parseWatchPath accepts paths and zero-argument calls, nothing else", () => {
@@ -96,7 +107,7 @@ test("values from the page are made safe: elements, functions, cycles, arguments
     location: { href: "https://x.example/" },
     dataLayer: [{ "gtm.element": el, cb: function done() {}, cyc, when: new Date(0), big: "x".repeat(5000), n: NaN }, args],
   };
-  const r = await collect(win, { dataLayer: { enabled: true } });
+  const r = await collect(win, {});
   const e = r.layers[0].entries[0];
   assert.equal(e["gtm.element"], "(element <a#buy.btn.primary>)");
   assert.equal(e.cb, "(function done)");
@@ -226,4 +237,37 @@ test("events carry the page state summary; exports include it only when loaded, 
   const open = X.buildExportModel([withState], { maskPersonalData: false }).events[0].pageState;
   assert.equal(open.cookies[0].value, "secret");
   assert.match(X.toMarkdown(X.buildExportModel([withState], {})), /Page state when it was sent/);
+});
+
+test("exports: a screenshot is embedded once, shared ones point to it, and Markdown leaves the image out", () => {
+  const dataUrl = "data:image/jpeg;base64,AAAABBBB";
+  const base = { site: "x.example | acme (ds: prod)", sdk: "evergage", action: "Home", statusCode: 200, payload: {}, url: "https://acme.evergage.com/api2/event/prod" };
+  const shot = { takenAt: "2026-12-22T10:00:00.000Z", width: 1280, height: 800, msAfterRequest: 512, key: "__mcp_shot__k1", dataUrl };
+  const events = [
+    { ...base, ts: 1, pageStateData: { cookies: [{ name: "s", value: "v" }], screenshot: shot } },
+    { ...base, ts: 2, pageStateData: { screenshot: { ...shot } } },
+    { ...base, ts: 3, pageStateData: { screenshot: "No screenshot: the tab was in the background." } },
+    { ...base, ts: 4, pageStateData: { screenshot: { ...shot, key: "__mcp_shot__k2", dataUrl: 'x" onerror="alert(1)' } } },
+  ];
+  const model = X.buildExportModel(events, {});
+  const [a, b, c] = model.events.map((e) => e.pageState.screenshot);
+  assert.equal(a.dataUrl, dataUrl);
+  assert.equal(a.key, undefined);
+  assert.equal(b.dataUrl, undefined);
+  assert.equal(b.sameAsEvent, 1);
+  assert.match(c, /background/);
+  assert.equal(model.events[0].pageState.cookies[0].value, "[masked]");
+
+  const html = X.toHtmlReport(model);
+  assert.equal(html.split('<img class="shot"').length - 1, 1);
+  assert.ok(html.includes('src="' + dataUrl + '"'));
+  assert.ok(html.includes("the same one as event 1"));
+  assert.ok(html.includes("1280 x 800, 512 ms after the request"));
+  assert.ok(!html.includes('onerror="alert(1)"'));
+  // The image appears once, as the img: not again inside the JSON.
+  assert.equal(html.split(dataUrl).length - 1, 1);
+
+  const md = X.toMarkdown(model);
+  assert.ok(!md.includes("AAAABBBB"));
+  assert.ok(md.includes('"width": 1280'));
 });

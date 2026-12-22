@@ -327,7 +327,7 @@
         sdk: $("capSdk").checked,
         cookies: $("capCookies").value,
         watches: watches.paths,
-        screenshot: { enabled: $("capShot").checked, keep: Number($("capShotKeep").value) },
+        screenshot: { enabled: $("capShot").checked, keep: Number($("capShotKeep").value), delayMs: $("capShotDelay").value },
       }),
     };
   }
@@ -338,6 +338,7 @@
     $("capCookies").value = s.cookies;
     $("capShot").checked = s.screenshot.enabled;
     $("capShotKeep").value = s.screenshot.keep;
+    $("capShotDelay").value = s.screenshot.delayMs;
     // Text the user is typing is left alone (a half-typed path is not valid yet).
     if (!keepText) {
       $("capLayerNames").value = s.dataLayer.names.join(", ");
@@ -351,7 +352,7 @@
     if (s.sdk) on.push("SDK state");
     if (s.cookies !== "off") on.push(s.cookies === "all" ? "all cookies" : "SDK cookies");
     if (s.watches.length) on.push(s.watches.length + " watch" + (s.watches.length === 1 ? "" : "es"));
-    if (s.screenshot.enabled) on.push("screenshots");
+    if (s.screenshot.enabled) on.push("screenshots (" + (s.screenshot.delayMs ? "after " + s.screenshot.delayMs + " ms" : "at once") + ")");
     return on.length ? "Capturing with each event: " + on.join(", ") + "." : "Off: nothing is captured.";
   }
 
@@ -382,7 +383,7 @@
     showUsage();
   }
 
-  ["capDataLayer", "capSdk", "capCookies", "capShot", "capShotKeep"].forEach((id) => $(id).addEventListener("change", saveCapture));
+  ["capDataLayer", "capSdk", "capCookies", "capShot", "capShotKeep", "capShotDelay"].forEach((id) => $(id).addEventListener("change", saveCapture));
   ["capLayerNames", "capWatches"].forEach((id) => {
     $(id).addEventListener("input", saveCapture);
     // Show the paths as they were understood once the field is left.

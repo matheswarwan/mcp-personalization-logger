@@ -362,15 +362,19 @@ body {
 
 .ex-detail-head {
   display: flex;
+  /* The actions drop under the title when the panel is narrow. */
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
   min-height: 40px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
 }
 
 .ex-detail-head strong {
+  flex: 1 1 160px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -380,6 +384,7 @@ body {
   display: flex;
   gap: 4px;
   flex: none;
+  margin-left: auto;
 }
 
 .ex-detail-body {

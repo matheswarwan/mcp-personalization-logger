@@ -293,6 +293,21 @@
     };
   }
 
+  /**
+   * The events with what their Page state tab holds (pageStateData), read from storage.
+   * options.compact: only the data layer entries pushed since the previous captured event.
+   * options.image: with the screenshot itself.
+   */
+  async function withPageState(events, options) {
+    if (!events.some((ev) => ev.pageState)) return events;
+    const all = allEvents();
+    return Promise.all(
+      events.map(async (ev) =>
+        ev.pageState ? Object.assign({}, ev, { pageStateData: await McpPageStateView.load(ev, Object.assign({ events: all }, options)) }) : ev
+      )
+    );
+  }
+
   async function runExport(kind, triggerBtn, scope, mask) {
     if (!scope) {
       const scopeInput = document.querySelector('input[name="fsExportScope"]:checked');
@@ -305,17 +320,10 @@
       flashElementLabel(triggerBtn, "No events to export");
       return;
     }
-    // Page state is read from storage only when asked for: it can be large.
-    const withState = document.getElementById("fsExportState").checked && events.some((ev) => ev.pageState);
-    let exported = events;
-    if (withState) {
-      const all = allEvents();
-      exported = await Promise.all(
-        events.map(async (ev) =>
-          ev.pageState ? Object.assign({}, ev, { pageStateData: await McpPageStateView.load(ev, { events: all, compact: true }) }) : ev
-        )
-      );
-    }
+    // Screenshots go into the JSON and HTML files, not into Markdown or the clipboard.
+    const exported = document.getElementById("fsExportState").checked
+      ? await withPageState(events, { compact: true, image: kind === "json" || kind === "html" })
+      : events;
     const model = buildModel(exported, source.label, mask, source.noFilters);
     const base = "mcp-events-" + source.slug + "-" + McpExport.fileStamp();
 
@@ -1073,18 +1081,19 @@
       }
     });
 
-    document.getElementById("BtnDownloadJson").addEventListener("click", async (e) => {
-      const btn = e.currentTarget;
+    // Download this event as JSON, Markdown or an HTML report, with its whole page state
+    // (every data layer entry; the screenshot in JSON and HTML). Copy JSON stays the raw tab.
+    document.getElementById("fsEventDownload").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-event-dl]");
       const selected = findSelected();
-      if (!selected) return;
-      const shown = await shownJson(selected);
-      if (!shown) return;
-      const stamp = moment(selected.ts).format("YYYYMMDD-HHmmss");
-      downloadText(
-        JSON.stringify(shown.data, null, 2),
-        "mcp-" + shown.kind + "-" + McpExport.slug(selected.action, "event") + "-" + stamp + ".json",
-        "application/json"
-      );
+      if (!btn || !selected) return;
+      const kind = btn.getAttribute("data-event-dl");
+      const [event] = await withPageState([selected], { image: kind !== "md" });
+      const model = buildModel([event], selected.site, document.getElementById("fsExportMask").checked, true);
+      const base = "mcp-event-" + McpExport.slug(selected.action, "event") + "-" + moment(selected.ts).format("YYYYMMDD-HHmmss");
+      if (kind === "md") downloadText(McpExport.toMarkdown(model), base + ".md", "text/markdown");
+      else if (kind === "html") downloadText(McpExport.toHtmlReport(model), base + ".html", "text/html");
+      else downloadText(McpExport.toJson(model), base + ".json", "application/json");
       flashElementLabel(btn, "Saved");
     });
 
@@ -1092,7 +1101,8 @@
       const btn = e.currentTarget;
       const selected = findSelected();
       if (!selected) return;
-      const model = buildModel([selected], selected.site, true);
+      const [event] = await withPageState([selected], {});
+      const model = buildModel([event], selected.site, true);
       try {
         await navigator.clipboard.writeText(
           McpExport.toMarkdown(model, { maxPayloadChars: McpExport.DEFAULT_AGENT_PAYLOAD_CHARS })

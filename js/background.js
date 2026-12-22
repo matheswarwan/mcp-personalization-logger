@@ -244,7 +244,7 @@ function finalizeRequest(requestId, statusCode, redirectUrl) {
     return;
   }
   pendingRequests.delete(requestId);
-  // Page state (off by default) was started in onBeforeRequest; the event waits for it.
+  // Page state (when capture is on) was started in onBeforeRequest; the event waits for it.
   const withState = (extra) => {
     if (!pending.pageState) return saveEvent(pending.request, pending.payload, statusCode, extra);
     pending.pageState.then((pageState) =>
@@ -460,7 +460,7 @@ async function readEtmc(tabId, frameId) {
 const PAGE_STATE_TIMEOUT_MS = 4000;
 // Chrome allows two captureVisibleTab calls a second for the whole extension.
 const SHOT_MIN_GAP_MS = 520;
-// Events a tab sends within a second (a page load's burst) share one screenshot.
+// Events a tab sends while a screenshot is pending, or within a second of it, share it.
 const SHOT_SHARE_MS = 1000;
 const SHOT_MAX_WIDTH = 1280;
 const PRUNE_EVERY = 25;
@@ -501,10 +501,10 @@ async function capturePageState(req, settings) {
   const out = { at: Date.now() };
   const tab = chrome.tabs.get(req.tabId).catch(() => null);
   const jobs = [];
-  // The screenshot first: it is the part that dates fastest.
+  // The screenshot is only scheduled here: it is taken after settings.screenshot.delayMs.
   if (settings.screenshot.enabled) {
     jobs.push(
-      takeScreenshot(req.tabId, tab).then((shot) => {
+      takeScreenshot(req.tabId, tab, settings.screenshot.delayMs).then((shot) => {
         if (shot.key) out.shot = shot.key;
         else out.shotNote = shot.note;
       })
@@ -633,47 +633,67 @@ async function saveSnap(part, value, identity) {
   }
 }
 
-/** tabId -> { at, result: Promise<{ key } | { note }> } */
+/** tabId -> { key, takenAt } of the tab's latest screenshot (takenAt 0 while it is pending). */
 const shotByTab = new Map();
 let lastShotAt = 0;
+/** Screenshots are taken one at a time, SHOT_MIN_GAP_MS apart. */
+let shotQueue = Promise.resolve();
 
-function takeScreenshot(tabId, tabPromise) {
+/**
+ * Resolves at once to { key } or { note }: the event is saved without waiting, and the
+ * image (or a note saying why there is none) is stored under the key after the delay.
+ */
+async function takeScreenshot(tabId, tabPromise, delayMs) {
+  const tab = await tabPromise;
+  if (!tab) return { note: "No screenshot: the tab was gone." };
+  if (!tab.active) return { note: "No screenshot: the tab was in the background. Chrome can only capture the tab that is showing." };
   const now = Date.now();
   const recent = shotByTab.get(tabId);
-  if (recent && now - recent.at < SHOT_SHARE_MS) return recent.result;
-  if (now - lastShotAt < SHOT_MIN_GAP_MS) {
-    return Promise.resolve({ note: "No screenshot: another tab was captured in the same half second, and Chrome allows two a second." });
-  }
-  lastShotAt = now;
-  const result = (async () => {
-    try {
-      const tab = await tabPromise;
-      if (!tab) return { note: "No screenshot: the tab was gone." };
-      if (!tab.active) return { note: "No screenshot: the tab was in the background. Chrome can only capture the tab that is showing." };
+  if (recent && (!recent.takenAt || now - recent.takenAt < SHOT_SHARE_MS)) return { key: recent.key };
+  const entry = { key: McpPageState.shotKey(now), takenAt: 0 };
+  shotByTab.set(tabId, entry);
+  if (shotByTab.size > 200) shotByTab.delete(shotByTab.keys().next().value);
+  storeScreenshot(tabId, entry, now, delayMs, String(tab.url || ""));
+  return { key: entry.key };
+}
+
+async function storeScreenshot(tabId, entry, requestedAt, delayMs, urlAtRequest) {
+  const record = { at: requestedAt, requestedAt, delayMs, urlAtRequest: urlAtRequest.slice(0, 2000) };
+  try {
+    if (delayMs > 0) await delay(delayMs);
+    const job = shotQueue.then(async () => {
+      const wait = lastShotAt + SHOT_MIN_GAP_MS - Date.now();
+      if (wait > 0) await delay(wait);
+      const tab = await chrome.tabs.get(tabId);
+      if (!tab.active) throw new Error("the tab went to the background before it was taken.");
       const capture = () => chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 80 });
       let captured;
       try {
         captured = await capture();
       } catch (_) {
-        // Chrome refuses while the page has not painted yet ("image readback failed"),
-        // which is when a page load's first event is sent: try once more.
+        // Chrome refuses while the page has not painted yet ("image readback failed"):
+        // try once more.
         await delay(300);
-        lastShotAt = Date.now();
         captured = await capture();
+      } finally {
+        lastShotAt = Date.now();
       }
-      const image = await shrinkScreenshot(captured);
-      const key = McpPageState.shotKey(now);
-      await chrome.storage.local.set({
-        [key]: { at: now, pageUrl: String(tab.url || "").slice(0, 2000), width: image.width, height: image.height, dataUrl: image.dataUrl },
-      });
-      return { key };
-    } catch (e) {
-      return { note: "No screenshot: " + String((e && e.message) || e).slice(0, 200) };
-    }
-  })();
-  shotByTab.set(tabId, { at: now, result });
-  if (shotByTab.size > 200) shotByTab.delete(shotByTab.keys().next().value);
-  return result;
+      return { captured, at: Date.now(), pageUrl: String(tab.url || "").slice(0, 2000) };
+    });
+    shotQueue = job.catch(() => {});
+    const shot = await job;
+    entry.takenAt = shot.at;
+    const image = await shrinkScreenshot(shot.captured);
+    Object.assign(record, { at: shot.at, pageUrl: shot.pageUrl, width: image.width, height: image.height, dataUrl: image.dataUrl });
+  } catch (e) {
+    entry.takenAt = entry.takenAt || Date.now();
+    record.note = "No screenshot: " + String((e && e.message) || e).slice(0, 200);
+  }
+  try {
+    await chrome.storage.local.set({ [entry.key]: record });
+  } catch (e) {
+    console.error("Failed to store a screenshot", e);
+  }
 }
 
 /** At most 1280 px wide, JPEG: about 80 to 150 KB for a desktop viewport. */

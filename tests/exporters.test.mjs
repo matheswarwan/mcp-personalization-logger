@@ -141,6 +141,9 @@ test("toHtmlReport escapes content and needs no scripts", () => {
   assert.ok(!/<script/i.test(html));
   assert.ok(!/https?:\/\/[^"']*\.(css|js)/.test(html));
   assert.equal((html.match(/<details class="event/g) || []).length, 2);
+  // Payloads are trees that fold without scripts: nested <details>, no <pre>.
+  assert.ok(html.includes('<div class="json"><details class="j" open>'));
+  assert.ok(!html.includes("<pre>"));
   assert.ok(html.includes('class="event failed"'));
 });
 

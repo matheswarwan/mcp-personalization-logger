@@ -97,6 +97,7 @@
    * What the tab shows, for Copy JSON, Download and exports: null when nothing is stored.
    * options.events: all events (to find the previous one). options.compact: only the data
    * layer entries pushed since the previous captured event, for exports of many events.
+   * options.image: add the screenshot itself (key and dataUrl), for JSON and HTML downloads.
    */
   async function load(event, options) {
     if (!has(event)) return null;
@@ -129,8 +130,13 @@
       out[part] = value === undefined ? "(no longer in storage)" : part === "cookies" && value ? value.cookies : value;
     });
     const shot = ps.shot ? stored[ps.shot] : null;
-    if (shot) out.screenshot = { takenAt: new Date(shot.at).toISOString(), width: shot.width, height: shot.height };
-    else if (ps.shot || ps.shotNote) out.screenshot = ps.shotNote || "(no longer in storage)";
+    if (shot && shot.dataUrl) {
+      out.screenshot = { takenAt: new Date(shot.at).toISOString(), width: shot.width, height: shot.height };
+      if (shot.requestedAt) out.screenshot.msAfterRequest = Math.max(0, shot.at - shot.requestedAt);
+      if (shot.pageUrl) out.screenshot.pageUrl = shot.pageUrl;
+      if (options && options.image) Object.assign(out.screenshot, { key: ps.shot, dataUrl: shot.dataUrl });
+    }
+    else if (ps.shot || ps.shotNote) out.screenshot = ps.shotNote || (shot && shot.note) || "(not in storage)";
     if (ps.error) out.error = ps.error;
     return out;
   }
@@ -234,14 +240,25 @@
     if (ps.shot || ps.shotNote) {
       html.push('<div class="rv-h">Screenshot</div>');
       if (shot && typeof shot.dataUrl === "string" && shot.dataUrl.indexOf("data:image/jpeg;base64,") === 0) {
+        const after = shot.requestedAt ? Math.max(0, shot.at - shot.requestedAt) : 0;
+        const moved = shot.urlAtRequest && shot.pageUrl && shot.urlAtRequest !== shot.pageUrl;
         html.push(
-          `<p class="rv-note">The visible part of the tab when the request was seen (${escapeHtml(shot.width)} x ${escapeHtml(shot.height)}). Events a tab sends within a second share one screenshot.</p>` +
+          `<p class="rv-note">The visible part of the tab ${escapeHtml(after ? after + " ms after the request was seen" : "when the request was seen")} (${escapeHtml(shot.width)} x ${escapeHtml(shot.height)}). Events a tab sends within a second share one screenshot. The wait is set in Tools &gt; Page state capture.</p>` +
+            (moved ? `<p class="rv-note ps-warn">By then the tab had moved to ${escapeHtml(shot.pageUrl)}.</p>` : "") +
             `<button type="button" class="ps-shot" data-ps-shot="open" title="Open full size"><img src="${escapeHtml(shot.dataUrl)}" alt="Screenshot of the page when the event was sent" /></button>` +
             '<div class="ps-actions"><button type="button" class="btn btn-sm" data-ps-shot="open">Open full size</button>' +
             '<button type="button" class="btn btn-sm" data-ps-shot="download">Download</button></div>'
         );
       } else {
-        html.push(`<p class="rv-note">${escapeHtml(ps.shotNote || "The screenshot is no longer in storage (only the latest are kept; see Tools > Page state capture).")}</p>`);
+        html.push(
+          `<p class="rv-note">${escapeHtml(
+            ps.shotNote ||
+              (shot && shot.note) ||
+              (Date.now() - ps.at < 15000
+                ? "The screenshot is still being taken. Select the event again in a moment."
+                : "The screenshot is no longer in storage (only the latest are kept; see Tools > Page state capture).")
+          )}</p>`
+        );
       }
     }
 

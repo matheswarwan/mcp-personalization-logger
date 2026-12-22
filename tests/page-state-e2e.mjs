@@ -1,6 +1,6 @@
 // End-to-end check of page state capture in a real Chrome with the extension loaded: data
 // layer, SDK state, cookies, watches and the screenshot are captured with each event, shown
-// in the Explorer's Page state tab, and nothing is captured while it is off. A local server
+// in the Explorer's Page state tab (on by default), and nothing is captured once it is switched off. A local server
 // plays the site and the Personalization endpoint (host names map to 127.0.0.1).
 // Run: node page-state-e2e.mjs
 // Needs local port binding and a Chrome launch (run outside the Claude sandbox).
@@ -104,36 +104,63 @@ async function main() {
       return page;
     };
 
-    // 1. Off by default: an event is logged with no page state.
+    const setFields = (values) =>
+      tools.evaluate((v) => {
+        for (const id of Object.keys(v)) {
+          const el = document.getElementById(id);
+          if (el.type === "checkbox") el.checked = v[id];
+          else el.value = v[id];
+          el.dispatchEvent(new Event(el.tagName === "TEXTAREA" || el.type === "text" ? "input" : "change", { bubbles: true }));
+        }
+      }, values);
+
+    // 1. On by default: data layer, SDK state, SDK cookies and a screenshot after 500 ms.
     await wait(500);
-    check("off by default", (await tools.$eval("#capStatus", (el) => el.textContent)).indexOf("Off") === 0);
+    check("on by default", /^Capturing with each event: data layer \(dataLayer\), SDK state, SDK cookies, screenshots \(after 500 ms\)/.test(await tools.$eval("#capStatus", (el) => el.textContent)), await tools.$eval("#capStatus", (el) => el.textContent));
     let page = await openSite();
-    await wait(1500);
+    await wait(2200);
     let list = await events();
+    let all = await stored();
+    const d = list[0] && list[0].pageState;
+    const dShot = d && all[d.shot];
+    const dCookies = d && d.parts && all[d.parts.cookies];
+    check(
+      "defaults capture the data layer, SDK state, SDK cookies only, and a delayed screenshot",
+      list.length === 1 && !!d && d.dl.counts.dataLayer === 2 && !!d.parts.sdk && !d.parts.watches && dCookies && dCookies.value.cookies.length === 1 && dCookies.value.cookies[0].name === "_evga_ab12" &&
+        !!dShot && !!dShot.dataUrl && dShot.delayMs === 500 && dShot.at - dShot.requestedAt >= 500,
+      JSON.stringify([d, dShot && { ...dShot, dataUrl: (dShot.dataUrl || "").length }])
+    );
+    await page.close();
+    await ask({ type: "MCP_CLEAR_EVENTS_KEEP_SETTINGS" });
+
+    // Switched off: an event is logged with no page state.
+    await tools.bringToFront();
+    await setFields({ capDataLayer: false, capSdk: false, capCookies: "off", capShot: false });
+    await wait(400);
+    check("switched off", (await tools.$eval("#capStatus", (el) => el.textContent)).indexOf("Saved. Off") === 0);
+    page = await openSite();
+    await wait(1500);
+    list = await events();
     check("event logged without page state while off", list.length === 1 && !list[0].pageState, JSON.stringify(list.map((e) => !!e.pageState)));
     await page.close();
     await ask({ type: "MCP_CLEAR_EVENTS_KEEP_SETTINGS" });
 
     // 2. Turn everything on from the Tools page.
     await tools.bringToFront();
-    await tools.evaluate(() => {
-      const set = (id, fn) => {
-        const el = document.getElementById(id);
-        fn(el);
-        el.dispatchEvent(new Event(el.tagName === "TEXTAREA" || el.type === "text" ? "input" : "change", { bubbles: true }));
-      };
-      set("capDataLayer", (el) => (el.checked = true));
-      set("capLayerNames", (el) => (el.value = "dataLayer, digitalData, utag_data"));
-      set("capSdk", (el) => (el.checked = true));
-      set("capCookies", (el) => (el.value = "all"));
-      set("capWatches", (el) => (el.value = "digitalData.page.category\nSalesforceInteractions.getSitemapResult().currentPage.source.pageType\nnope.x\nalert(1)"));
-      set("capShot", (el) => (el.checked = true));
+    await setFields({
+      capDataLayer: true,
+      capLayerNames: "dataLayer, digitalData, utag_data",
+      capSdk: true,
+      capCookies: "all",
+      capWatches: "digitalData.page.category\nSalesforceInteractions.getSitemapResult().currentPage.source.pageType\nnope.x\nalert(1)",
+      capShot: true,
+      capShotDelay: "200",
     });
     await wait(400);
     const saved = (await stored("__mcp_capture__")).__mcp_capture__;
     check(
       "settings saved from the Tools page",
-      saved && saved.dataLayer.enabled && saved.dataLayer.names.length === 3 && saved.sdk && saved.cookies === "all" && saved.watches.length === 3 && saved.screenshot.enabled,
+      saved && saved.dataLayer.enabled && saved.dataLayer.names.length === 3 && saved.sdk && saved.cookies === "all" && saved.watches.length === 3 && saved.screenshot.enabled && saved.screenshot.delayMs === 200,
       JSON.stringify(saved)
     );
     check("an invalid watch is reported", /alert\(1\)/.test(await tools.$eval("#capErrors", (el) => (el.hidden ? "" : el.textContent))));
@@ -151,7 +178,7 @@ async function main() {
     check("both events have page state", list.length === 2 && !!a && !!b, JSON.stringify(list.map((e) => e.pageState)));
     if (a && b) {
       check("data layer positions", a.dl && b.dl && a.dl.counts.dataLayer === 2 && b.dl.counts.dataLayer === 3 && a.dl.key === b.dl.key, JSON.stringify([a.dl, b.dl]));
-      const all = await stored();
+      all = await stored();
       const record = all[b.dl.key];
       const entries = record && record.layers.dataLayer.entries;
       check(
@@ -185,8 +212,8 @@ async function main() {
       );
       const shotA = all[a.shot];
       check(
-        "screenshots taken and scaled",
-        !!shotA && !!all[b.shot] && a.shot !== b.shot && shotA.dataUrl.indexOf("data:image/jpeg;base64,") === 0 && shotA.width <= 1280 && shotA.width > 100,
+        "screenshots taken after the wait, and scaled",
+        !!shotA && !!all[b.shot] && a.shot !== b.shot && shotA.dataUrl.indexOf("data:image/jpeg;base64,") === 0 && shotA.width <= 1280 && shotA.width > 100 && shotA.delayMs === 200 && shotA.at - shotA.requestedAt >= 200,
         JSON.stringify([a.shot, a.shotNote, b.shot, b.shotNote, shotA && shotA.width, shotA && shotA.height, shotA && shotA.dataUrl.length])
       );
     }
@@ -256,7 +283,8 @@ async function main() {
     const exported = await ex.evaluate(async () => {
       let text = "";
       navigator.clipboard.writeText = async (t) => void (text = t);
-      document.getElementById("fsExportState").checked = true;
+      // "Include page state" is ticked by default.
+      if (!document.getElementById("fsExportState").checked) return "page state not included by default";
       // Tick every event, then Copy JSON in the selection bar.
       document.getElementById("fsCheckAll").click();
       document.querySelector('[data-sel="copy-json"]').click();
@@ -273,6 +301,37 @@ async function main() {
       !!cart && cart.pageState.dataLayers.dataLayer.pushedSincePreviousCapturedEvent.length === 1 && cart.pageState.cookies.every((c) => c.value === "[masked]"),
       exported.slice(0, 200)
     );
+
+    // The event panel downloads this event as HTML and JSON, screenshot included.
+    const downloads = await ex.evaluate(async () => {
+      const blobs = [];
+      const create = URL.createObjectURL;
+      URL.createObjectURL = (blob) => (blobs.push(blob), create.call(URL, blob));
+      const out = {};
+      for (const kind of ["html", "json", "md"]) {
+        const before = blobs.length;
+        document.querySelector('[data-event-dl="' + kind + '"]').click();
+        for (let i = 0; i < 60 && blobs.length === before; i++) await new Promise((r) => setTimeout(r, 50));
+        out[kind] = blobs.length > before ? await blobs[blobs.length - 1].text() : "";
+      }
+      URL.createObjectURL = create;
+      return out;
+    });
+    check(
+      "event panel: Download HTML holds the screenshot, data layer, SDK state and cookies",
+      downloads.html.split('<img class="shot"').length === 2 && /add_to_cart/.test(downloads.html) && /getAnonymousId\(\)/.test(downloads.html) && /_evga_ab12/.test(downloads.html) && /\[masked\]/.test(downloads.html),
+      String(downloads.html.length)
+    );
+    let oneEvent = null;
+    try {
+      oneEvent = JSON.parse(downloads.json).events[0];
+    } catch (_) {}
+    check(
+      "event panel: Download JSON holds every data layer entry and the screenshot",
+      !!oneEvent && oneEvent.action === "Add To Cart" && oneEvent.pageState.dataLayers.dataLayer.entries.length === 3 && oneEvent.pageState.screenshot.dataUrl.indexOf("data:image/jpeg;base64,") === 0,
+      downloads.json.slice(0, 120)
+    );
+    check("event panel: Download MD holds the page state without the image", /Page state when it was sent/.test(downloads.md) && /add_to_cart/.test(downloads.md) && !/data:image/.test(downloads.md), String(downloads.md.length));
 
     // 6. The popup shows the tab too.
     const popup = await browser.newPage();

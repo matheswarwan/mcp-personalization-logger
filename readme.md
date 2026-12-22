@@ -54,17 +54,17 @@ Every event has a **Source** badge: **IS** for Interaction Studio (Personalizati
 
 ## Page state
 
-The extension can keep what the page held when each event was sent: its data layer, SDK state, cookies, values you choose to watch, and a screenshot. It is **off by default**; turn the parts you want on in **Tools > Page state capture**. It applies to every site where events are logged, and events captured with it get a **Page state** tab in the Event Explorer and the popup, and a "state" or "state + shot" badge in the lists.
+The extension can keep what the page held when each event was sent: its data layer, SDK state, cookies, values you choose to watch, and a screenshot. Data layer, SDK state, the SDK cookies and screenshots are **on by default**; switch parts off, or add watches and other cookies, in **Tools > Page state capture**. It applies to every site where events are logged, and events captured with it get a **Page state** tab in the Event Explorer and the popup, and a "state" or "state + shot" badge in the lists.
 
 - **Data layer:** `window.dataLayer`, or the names you list (`digitalData`, `utag_data`, a path such as `tc_vars`). An array is stored once per page load, and each event remembers how many entries it held, so twenty events on a page cost one copy. The tab lists the entries pushed since the previous event on that page first, with earlier ones folded. A data layer that is an object is stored again only when it changes. DOM elements, functions and circular references are replaced with short notes such as `(element <button#buy.btn>)`.
 - **SDK state:** `SalesforceInteractions.getAnonymousId()`, `getConsents()`, `getSitemapResult()` and `getCookieDomain()`, `Evergage.getConfig()` and `getCurrentPage()`, and the data on `_etmc`. No function that sends anything is called.
 - **Cookies:** the SDK cookies only (`_evga_…`, `_sfid_…`), or every cookie the page gets, HttpOnly ones included.
 - **Watches:** paths from `window`, one per line, such as `digitalData.page.category`, `OnetrustActiveGroups` or `SalesforceInteractions.getSitemapResult().currentPage`. A path is names, dots, `[0]`, `["key"]`, and `()` to call a function without arguments; it is read as a path, never run as code. A function you list is called on every event, so list only ones that read.
-- **Screenshot:** the visible part of the tab, at most 1280 px wide (about 100 KB). Chrome can only capture the tab that is showing, so events from background tabs get none (the tab says why). Events a tab sends within a second share one screenshot, and the latest 200 are kept (you can change the number).
+- **Screenshot:** the visible part of the tab, at most 1280 px wide (about 100 KB), taken 500 ms after the event so the page has time to draw. Change the wait (0 to 5,000 ms) in Tools; with a long wait, an event that leaves the page shows the next one, and the tab says so. Chrome can only capture the tab that is showing, so events from background tabs get none (the tab says why). Events a tab sends within a second share one screenshot, and the latest 200 are kept (you can change the number).
 
 SDK state, cookies and watches are stored once per distinct value, and the tab marks what is new or changed since the previous event. The page is read as soon as the extension sees the request, a few milliseconds after the SDK sent it. **Copy JSON** on the tab copies what it shows.
 
-Page state stays in the browser, apart from the event lists. The oldest is removed past 200 screenshots, 300 page loads of data layer and 1,500 snapshots; **Delete captured page state** in Tools removes it all and keeps the events, and **Clear all** removes it with the events. A screenshot holds whatever was on screen and "all cookies" can include login sessions, so turn on only what you need.
+Page state stays in the browser, apart from the event lists. The oldest is removed past 200 screenshots, 300 page loads of data layer and 1,500 snapshots; **Delete captured page state** in Tools removes it all and keeps the events, and **Clear all** removes it with the events. A screenshot holds whatever was on screen and "all cookies" can include login sessions, so switch off what you do not need.
 
 ## Export
 
@@ -73,15 +73,15 @@ In the Event Explorer, **Export** works on the events in the current view (the s
 - **Copy for agent (Markdown):** copies a Markdown summary to paste into an AI assistant: what was exported and the filters used, a table of actions with counts and failures, the pages seen, failed requests, and then every event (oldest first) with its page, SDK, request URL and decoded payload. Each payload is cut at 4,000 characters so the text fits in a prompt.
 - **Download Markdown:** the same document as a `.md` file, with full payloads.
 - **Download JSON:** the same data as JSON (`summary` plus `events`), for scripts or other tools.
-- **Download HTML report:** a single HTML file that works offline and needs no scripts: summary, pages, and one expandable entry per event. It follows the system's light or dark mode.
+- **Download HTML report:** a single HTML file that works offline and needs no scripts: summary, pages, and one expandable entry per event, with the payload and page state as trees you can fold and unfold (long lists such as a data layer start folded, each item showing how it begins). It follows the system's light or dark mode.
 
-**Include page state** (off by default) adds, for events captured with it, the data layer entries pushed since the previous captured event, SDK state, cookies and watches. Screenshots are never exported; download one from the Page state tab.
+**Include page state** (on by default) adds, for events captured with it, the data layer entries pushed since the previous captured event, SDK state, cookies and watches. **Download JSON** and **Download HTML report** also hold the screenshots (the HTML report shows them as images; events that share a screenshot carry it once). Markdown and the clipboard copies give the screenshot's size and time only.
 
-**Hide personal data** is on by default. With page state included it also hides every cookie value. It replaces email addresses (anywhere, including URL-encoded ones in page URLs) and the values of fields such as email, phone, first and last name, address, postal code, birth date, password, token and cookie with `[masked]`. Turn it off if you need the real values.
+**Hide personal data** is on by default. With page state included it also hides every cookie value. It cannot hide what a screenshot shows, so untick Include page state, or switch screenshots off in Tools, before sharing a file from pages with personal data on screen. It replaces email addresses (anywhere, including URL-encoded ones in page URLs) and the values of fields such as email, phone, first and last name, address, postal code, birth date, password, token and cookie with `[masked]`. Turn it off if you need the real values.
 
 **Select several events:** tick the box on each row (Shift+click ticks a range, Ctrl or Cmd+click ticks a row, `x` ticks the event shown, the header box ticks everything in the view, Esc clears). Ticks stay when you change site or filters, so you can collect events from several sites. The bar above the list copies them for an agent or as JSON, or downloads them as JSON, Markdown or an HTML report; **Mask PII** hides personal data, as in Export. Export also offers **Selected** as its scope.
 
-The event details panel also has **Copy for agent** for the selected event, plus **Copy JSON** and **Download JSON** for its raw payload.
+The event details panel also has **Copy for agent** for the selected event, **Copy JSON** for what the open tab shows (payload, response, context or page state), and **Download** as JSON, MD or HTML. A download is that one event with its payload and its whole page state: every data layer entry, SDK state, cookies, watches and, in JSON and HTML, the screenshot. Personal data is hidden as set in Export.
 
 ## SDK Tools
 

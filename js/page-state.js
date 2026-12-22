@@ -1,12 +1,13 @@
 /*
- * Page state: what the page held when an event was sent. Off by default; each part has its
- * own switch (Tools > Page state capture).
+ * Page state: what the page held when an event was sent. On by default (data layer, SDK
+ * state, SDK cookies, screenshot); each part has its own switch (Tools > Page state capture).
  * - Data layer: window.dataLayer (or other names). An array is kept once per page load
  *   (__mcp_dl__<page id>) and each event stores how many entries existed when it was sent;
  *   an object (digitalData, utag_data) is kept as a snapshot.
  * - SDK state, cookies, watches: snapshots stored once per distinct value
  *   (__mcp_snap__<time>_<hash>); events point to them.
- * - Screenshot of the visible tab (__mcp_shot__<time>_<id>).
+ * - Screenshot of the visible tab (__mcp_shot__<time>_<id>), taken after a short delay so
+ *   the page has painted; the record holds the image, or a note when Chrome took none.
  * The event entry keeps a short summary, entry.pageState:
  *   { at, pageUrl, dl: { key, counts }, parts: { layers, sdk, cookies, watches }, missing,
  *     shot, shotNote, error }
@@ -38,13 +39,15 @@
   const NOT_STORED = "(not stored: this page load reached the data layer size limit)";
 
   const DEFAULT_SETTINGS = {
-    dataLayer: { enabled: false, names: ["dataLayer"] },
-    sdk: false,
+    dataLayer: { enabled: true, names: ["dataLayer"] },
+    sdk: true,
     // "off", "sdk" (_evga_ and _sfid_ only) or "all".
-    cookies: "off",
+    cookies: "sdk",
     watches: [],
-    screenshot: { enabled: false, keep: 200 },
+    // delayMs: how long after the request the screenshot is taken (0 to 5000).
+    screenshot: { enabled: true, keep: 200, delayMs: 500 },
   };
+  const MAX_SHOT_DELAY_MS = 5000;
   // Stored items kept before the oldest are removed (screenshots: settings.screenshot.keep).
   const KEEP = { dl: 300, snap: 1500 };
 
@@ -134,14 +137,21 @@
     const shot = s.screenshot && typeof s.screenshot === "object" ? s.screenshot : {};
     const names = parsePathList(Array.isArray(dl.names) ? dl.names : [], { noCalls: true, max: MAX_LAYER_NAMES }).paths;
     const keep = Math.round(Number(shot.keep));
+    const wait = shot.delayMs === "" || shot.delayMs == null ? NaN : Math.round(Number(shot.delayMs));
+    // A switch that was never saved takes its default; a saved one is kept.
+    const flag = (value, fallback) => (typeof value === "boolean" ? value : fallback);
     return {
-      dataLayer: { enabled: dl.enabled === true, names: names.length ? names : DEFAULT_SETTINGS.dataLayer.names.slice() },
-      sdk: s.sdk === true,
-      cookies: s.cookies === "sdk" || s.cookies === "all" ? s.cookies : "off",
+      dataLayer: {
+        enabled: flag(dl.enabled, DEFAULT_SETTINGS.dataLayer.enabled),
+        names: names.length ? names : DEFAULT_SETTINGS.dataLayer.names.slice(),
+      },
+      sdk: flag(s.sdk, DEFAULT_SETTINGS.sdk),
+      cookies: s.cookies === "off" || s.cookies === "sdk" || s.cookies === "all" ? s.cookies : DEFAULT_SETTINGS.cookies,
       watches: parsePathList(Array.isArray(s.watches) ? s.watches : []).paths,
       screenshot: {
-        enabled: shot.enabled === true,
+        enabled: flag(shot.enabled, DEFAULT_SETTINGS.screenshot.enabled),
         keep: Number.isFinite(keep) ? Math.min(2000, Math.max(10, keep)) : DEFAULT_SETTINGS.screenshot.keep,
+        delayMs: Number.isFinite(wait) ? Math.min(MAX_SHOT_DELAY_MS, Math.max(0, wait)) : DEFAULT_SETTINGS.screenshot.delayMs,
       },
     };
   }
@@ -612,6 +622,7 @@
     MAX_WATCHES,
     MAX_LAYER_NAMES,
     MAX_SNAP_CHARS,
+    MAX_SHOT_DELAY_MS,
     NOT_CAPTURED,
     NOT_STORED,
     parseWatchPath,

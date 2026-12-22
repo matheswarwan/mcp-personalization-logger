@@ -51,7 +51,7 @@
       <section class="st-row" id="capture">
         <div class="st-row-label">
           <h2>Page state capture</h2>
-          <p>Keep what the page held when each event was sent. Everything here is off until you turn it on, and applies to every site where events are logged.</p>
+          <p>Keep what the page held when each event was sent. Data layer, SDK state, SDK cookies and screenshots are on unless you turn them off here. It applies to every site where events are logged.</p>
         </div>
         <div class="st-row-body">
           <label class="tl-check tl-opt"><input type="checkbox" id="capDataLayer" /> Data layer</label>
@@ -102,9 +102,15 @@
               <input class="input tl-num" id="capShotKeep" type="number" min="10" max="2000" step="10" />
               <span class="hint">screenshots (about 100 KB each)</span>
             </div>
+            <div class="tl-inline tl-gap">
+              <label class="field-label" for="capShotDelay">Wait</label>
+              <input class="input tl-num" id="capShotDelay" type="number" min="0" max="5000" step="100" />
+              <span class="hint">ms after the event before taking it (0 to 5000), so the page has time to draw</span>
+            </div>
             <p class="hint">
               The visible part of the page, and only while the tab is the one showing: events
-              from background tabs get none. A screenshot holds whatever is on screen,
+              from background tabs get none. With a longer wait, an event that leaves the page
+              (a link click) shows the next page. A screenshot holds whatever is on screen,
               including forms and account pages.
             </p>
           </div>

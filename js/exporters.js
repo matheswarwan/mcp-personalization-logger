@@ -124,6 +124,8 @@
     const options = meta || {};
     const mask = options.maskPersonalData !== false;
     const sorted = (events || []).slice().sort((a, b) => a.ts - b.ts);
+    // Screenshot key -> the first exported event that shows it.
+    const shotEvents = {};
 
     const rows = sorted.map((event, index) => {
       const payload = mask ? maskValue(event.payload || {}) : event.payload || {};
@@ -152,7 +154,29 @@
         row.etmc = mask ? maskValue(etmc) : etmc;
       }
       // Set by the Explorer when "Include page state" is ticked (js/page-state-view.js load).
-      if (event.pageStateData) row.pageState = mask ? maskPageState(event.pageStateData) : event.pageStateData;
+      if (event.pageStateData) {
+        // The screenshot is set aside: an image has nothing to mask, and events often share one.
+        const data = Object.assign({}, event.pageStateData);
+        const shot = data.screenshot;
+        delete data.screenshot;
+        row.pageState = mask ? maskPageState(data) : data;
+        if (shot && typeof shot === "object") {
+          const copy = Object.assign({}, shot);
+          delete copy.key;
+          if (shot.key && shot.dataUrl) {
+            if (shotEvents[shot.key]) {
+              delete copy.dataUrl;
+              copy.sameAsEvent = shotEvents[shot.key];
+            } else {
+              shotEvents[shot.key] = row.n;
+            }
+          }
+          if (mask && copy.pageUrl) copy.pageUrl = maskValue(copy.pageUrl);
+          row.pageState.screenshot = copy;
+        } else if (shot) {
+          row.pageState.screenshot = shot;
+        }
+      }
       return row;
     });
 
@@ -345,7 +369,8 @@
         );
       }
       if (e.pageState) {
-        let stateJson = JSON.stringify(e.pageState, null, 2) || "null";
+        // An image does not belong in Markdown: its size and time stay, the picture is in JSON and HTML downloads.
+        let stateJson = JSON.stringify(e.pageState, (k, v) => (k === "dataUrl" ? undefined : v), 2) || "null";
         let stateCut = 0;
         if (maxChars && stateJson.length > maxChars) {
           stateCut = stateJson.length - maxChars;
@@ -354,7 +379,7 @@
         const g = fence(stateJson);
         lines.push(
           "",
-          "Page state when it was sent (data layer entries pushed since the previous captured event, SDK state, cookies, watches):",
+          "Page state when it was sent (data layer, SDK state, cookies, watches; the screenshot itself is in the JSON and HTML downloads):",
           "",
           g + "json",
           stateJson,
@@ -379,6 +404,70 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
+  }
+
+  /**
+   * JSON as a tree that folds without scripts: every object and array is a <details>.
+   * The first levels start open; long lists start with their items closed, each showing
+   * the start of its content. openDepth: how many levels start open (default 2).
+   */
+  function jsonTree(value, openDepth) {
+    const depthOpen = openDepth == null ? 2 : openDepth;
+    const leaf = (v) => {
+      if (v === null || v === undefined) return '<span class="jz">null</span>';
+      if (typeof v === "string") return '<span class="js">' + esc(JSON.stringify(v)) + "</span>";
+      if (typeof v === "number") return '<span class="jn">' + esc(String(v)) + "</span>";
+      if (typeof v === "boolean") return '<span class="jb">' + v + "</span>";
+      return esc(String(v));
+    };
+    const peek = (v) => {
+      let text = "";
+      try {
+        text = JSON.stringify(v) || "";
+      } catch (_) {}
+      return text.length > 90 ? text.slice(0, 90) + "…" : text;
+    };
+    const node = (v, key, depth, open) => {
+      const label = key === null ? "" : '<span class="jk">' + esc(key) + "</span>: ";
+      if (v === null || typeof v !== "object") return '<div class="jl">' + label + leaf(v) + "</div>";
+      const isArray = Array.isArray(v);
+      const keys = isArray ? v.map((_, i) => i) : Object.keys(v);
+      if (!keys.length) return '<div class="jl">' + label + (isArray ? "[]" : "{}") + "</div>";
+      // In a long list every item starts closed, so the list can be scanned.
+      const childOpen = depth + 1 < depthOpen && !(isArray && keys.length > 5);
+      const count = keys.length + (isArray ? (keys.length === 1 ? " item" : " items") : keys.length === 1 ? " key" : " keys");
+      return (
+        '<details class="j"' + (open ? " open" : "") + "><summary>" + label +
+        '<span class="jc">' + (isArray ? "[" : "{") + count + (isArray ? "]" : "}") + "</span>" +
+        ' <span class="jp">' + esc(peek(v)) + "</span></summary>" +
+        keys.map((k) => node(v[k], isArray ? String(k) : k, depth + 1, childOpen)).join("") +
+        "</details>"
+      );
+    };
+    return '<div class="json">' + node(value, null, 0, true) + "</div>";
+  }
+
+  /** Page state in the HTML report: the screenshot as an image, the rest as JSON. */
+  function pageStateHtml(state) {
+    if (!state) return "";
+    const shot = state.screenshot;
+    let picture = "";
+    if (typeof shot === "string") {
+      picture = "<p>" + esc(shot) + "</p>";
+    } else if (shot && typeof shot === "object") {
+      const facts = [
+        shot.width && shot.height ? shot.width + " x " + shot.height : "",
+        shot.msAfterRequest != null ? shot.msAfterRequest + " ms after the request" : "",
+      ].filter(Boolean).join(", ");
+      // Only a base64 JPEG is put in the page.
+      if (typeof shot.dataUrl === "string" && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(shot.dataUrl)) {
+        picture = "<p>Screenshot" + (facts ? " (" + esc(facts) + ")" : "") + ':</p><img class="shot" alt="Screenshot of the page when the event was sent" src="' + shot.dataUrl + '">';
+      } else if (shot.sameAsEvent) {
+        picture = "<p>Screenshot: the same one as event " + esc(shot.sameAsEvent) + " (events sent within a second share it).</p>";
+      }
+    }
+    const rest = JSON.parse(JSON.stringify(state, (k, v) => (k === "dataUrl" ? undefined : v)) || "null");
+    return "<p>Page state when it was sent:</p>" + picture + jsonTree(rest, 3);
   }
 
   function toHtmlReport(model) {
@@ -432,19 +521,15 @@
           esc(e.localTime) +
           "</span></summary><dl>" +
           facts +
-          "</dl><pre>" +
-          esc(JSON.stringify(e.payload, null, 2)) +
-          "</pre>" +
+          "</dl>" +
+          jsonTree(e.payload, 3) +
           (e.etmc
             ? "<p>window._etmc on the page when it was sent" +
               (e.etmc.loaded ? "" : " (collect.js not loaded yet: queued pushes)") +
-              ":</p><pre>" +
-              esc(JSON.stringify(e.etmc.value, null, 2) || "null") +
-              "</pre>"
+              ":</p>" +
+              jsonTree(e.etmc.value == null ? null : e.etmc.value)
             : "") +
-          (e.pageState
-            ? "<p>Page state when it was sent:</p><pre>" + esc(JSON.stringify(e.pageState, null, 2) || "null") + "</pre>"
-            : "") +
+          pageStateHtml(e.pageState) +
           "</details>"
         );
       })
@@ -467,6 +552,12 @@
       "ol.pages{background:var(--surface);border:1px solid var(--line);padding:10px 10px 10px 34px;word-break:break-all;margin:0}" +
       "details.event{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:6px;margin:0 0 8px}" +
       "details.event.failed{border-left-color:var(--bad)}" +
+      ".json{padding:10px 12px;background:var(--code);border-top:1px solid var(--line);overflow:auto;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}" +
+      ".json details.j>summary{display:block;padding:0;cursor:pointer;white-space:nowrap}.json details.j>summary::before{content:'\\25B8';display:inline-block;width:14px;color:var(--muted)}" +
+      ".json details.j[open]>summary::before{content:'\\25BE'}.json details.j[open]>summary .jp{display:none}" +
+      ".json details.j>details.j,.json details.j>.jl{margin-left:18px}.json .jl{padding-left:14px;white-space:pre-wrap;word-break:break-word}" +
+      ".json .jk{color:var(--ink)}.json .jc,.json .jp,.json .jz{color:var(--muted)}.json .js{color:var(--ok)}.json .jn,.json .jb{color:#b0683a}" +
+      "img.shot{display:block;max-width:100%;height:auto;margin:0 12px 10px;border:1px solid var(--line);border-radius:4px}details.event p{margin:8px 12px}" +
       "summary{cursor:pointer;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;padding:8px 12px}" +
       "summary .n{color:var(--muted);min-width:2.5em}summary .action{font-weight:600;flex:1 1 200px}" +
       "summary .status.ok{color:var(--ok)}summary .status.bad{color:var(--bad)}summary .time{color:var(--muted);font-variant-numeric:tabular-nums}" +

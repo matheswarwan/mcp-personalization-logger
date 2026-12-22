@@ -46,7 +46,7 @@
                 <label><input type="radio" name="fsExportScope" value="all-sites" /> All sites, same filters (<span id="fsExportAllCount">0</span>)</label>
               </fieldset>
               <label class="ex-export-mask"><input type="checkbox" id="fsExportMask" checked /> Hide personal data (emails, names, phone, address, tokens)</label>
-              <label class="ex-export-mask" title="For events captured with page state: the data layer entries pushed since the previous event, SDK state, cookies and watches. Screenshots are never exported."><input type="checkbox" id="fsExportState" /> Include page state (no screenshots)</label>
+              <label class="ex-export-mask" title="For events captured with page state: the data layer entries pushed since the previous event, SDK state, cookies and watches. JSON and HTML downloads also hold the screenshots, as taken: hiding personal data cannot hide what a screenshot shows."><input type="checkbox" id="fsExportState" checked /> Include page state (data layer, SDK state, cookies, screenshots)</label>
               <div class="ex-export-actions">
                 <button class="btn btn-primary" type="button" data-export="agent" role="menuitem">Copy for agent (Markdown)</button>
                 <button class="btn" type="button" data-export="md" role="menuitem">Download Markdown</button>
@@ -170,7 +170,12 @@
             <div class="ex-detail-actions">
               <button class="btn btn-sm" id="BtnCopyEventAgent" type="button" title="Copy this event as Markdown for an AI agent (personal data hidden)">Copy for agent</button>
               <button class="btn btn-sm" id="BtnCopyJson" type="button">Copy JSON</button>
-              <button class="btn btn-sm" id="BtnDownloadJson" type="button">Download</button>
+              <span class="seg ex-selbar-dl" id="fsEventDownload" role="group" aria-label="Download this event" title="This event with its page state (data layer, SDK state, cookies, screenshot). Personal data is hidden as set in Export.">
+                <span class="ex-selbar-dl-label">Download</span>
+                <button type="button" data-event-dl="json">JSON</button>
+                <button type="button" data-event-dl="md" title="Markdown">MD</button>
+                <button type="button" data-event-dl="html" title="HTML report">HTML</button>
+              </span>
             </div>
           </div>
           <div class="ex-detail-body" id="fsDetailBody">
