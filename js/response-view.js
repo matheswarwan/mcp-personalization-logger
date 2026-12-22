@@ -54,8 +54,25 @@
     return `<span class="badge badge-accent rv-badge" title="${escapeHtml(names)}">${escapeHtml(plural(r.campaignCount, "campaign"))}</span>`;
   }
 
-  /** Payload / second tab buttons (data-detail-tab="payload" | "extra"). */
-  function tabsHtml(event, active) {
+  /** Events with a Page state tab: captured while page state capture was on (js/page-state.js). */
+  function hasState(event) {
+    return !!(event && event.pageState && typeof event.pageState === "object");
+  }
+
+  function hasTabs(event) {
+    return hasExtra(event) || hasState(event);
+  }
+
+  /** The tab to show for an event when the user last chose `wanted`: "payload", "extra" or "state". */
+  function tabFor(event, wanted) {
+    if (wanted === "state" && hasState(event)) return "state";
+    if (wanted === "extra" && hasExtra(event)) return "extra";
+    return "payload";
+  }
+
+  /** Tab buttons (data-detail-tab="payload" | "extra" | "state"), only the ones the event has. */
+  function tabsHtml(event, wanted) {
+    const active = tabFor(event, wanted);
     let label = "Response";
     let count = "";
     let cls = "";
@@ -75,7 +92,8 @@
     return (
       '<div class="seg rv-tabs" role="tablist" aria-label="Event details">' +
       tab("payload", "Payload", "") +
-      tab("extra", label, count ? ` <span class="rv-tab-count${cls}">${escapeHtml(count)}</span>` : "") +
+      (hasExtra(event) ? tab("extra", label, count ? ` <span class="rv-tab-count${cls}">${escapeHtml(count)}</span>` : "") : "") +
+      (hasState(event) ? tab("state", "Page state", "") : "") +
       "</div>"
     );
   }
@@ -506,5 +524,5 @@
     );
   }
 
-  root.McpResponseView = { hasExtra, badge, tabsHtml, load, loadExtra, render };
+  root.McpResponseView = { hasExtra, hasState, hasTabs, tabFor, badge, tabsHtml, load, loadExtra, render };
 })(typeof self !== "undefined" ? self : this);

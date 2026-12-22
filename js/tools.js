@@ -311,6 +311,91 @@
   $("BtnClearSdkCookies").addEventListener("click", () => clear("sdk"));
   $("BtnClearAll").addEventListener("click", () => clear("all"));
 
+  /* ---------- Page state capture ---------- */
+
+  // The settings are saved as they change; the service worker follows storage changes.
+  function readCapture() {
+    const names = McpPageState.parsePathList($("capLayerNames").value.split(","), { noCalls: true, max: McpPageState.MAX_LAYER_NAMES });
+    const watches = McpPageState.parsePathList($("capWatches").value);
+    const errors = names.errors.map((e) => "Data layer name " + e.text + ": " + e.error).concat(
+      watches.errors.map((e) => "Watch line " + e.line + " (" + e.text + "): " + e.error)
+    );
+    return {
+      errors,
+      settings: McpPageState.mergeSettings({
+        dataLayer: { enabled: $("capDataLayer").checked, names: names.paths },
+        sdk: $("capSdk").checked,
+        cookies: $("capCookies").value,
+        watches: watches.paths,
+        screenshot: { enabled: $("capShot").checked, keep: Number($("capShotKeep").value) },
+      }),
+    };
+  }
+
+  function showCapture(s, keepText) {
+    $("capDataLayer").checked = s.dataLayer.enabled;
+    $("capSdk").checked = s.sdk;
+    $("capCookies").value = s.cookies;
+    $("capShot").checked = s.screenshot.enabled;
+    $("capShotKeep").value = s.screenshot.keep;
+    // Text the user is typing is left alone (a half-typed path is not valid yet).
+    if (!keepText) {
+      $("capLayerNames").value = s.dataLayer.names.join(", ");
+      $("capWatches").value = s.watches.join("\n");
+    }
+  }
+
+  function captureSummary(s) {
+    const on = [];
+    if (s.dataLayer.enabled) on.push("data layer (" + s.dataLayer.names.join(", ") + ")");
+    if (s.sdk) on.push("SDK state");
+    if (s.cookies !== "off") on.push(s.cookies === "all" ? "all cookies" : "SDK cookies");
+    if (s.watches.length) on.push(s.watches.length + " watch" + (s.watches.length === 1 ? "" : "es"));
+    if (s.screenshot.enabled) on.push("screenshots");
+    return on.length ? "Capturing with each event: " + on.join(", ") + "." : "Off: nothing is captured.";
+  }
+
+  async function saveCapture() {
+    const { settings, errors } = readCapture();
+    $("capErrors").hidden = !errors.length;
+    $("capErrors").textContent = errors.join(" ");
+    await chrome.storage.local.set({ [McpPageState.SETTINGS_KEY]: settings });
+    showCapture(settings, true);
+    setStatus($("capStatus"), "Saved. " + captureSummary(settings));
+  }
+
+  async function showUsage() {
+    const res = await send({ type: "MCP_PAGE_STATE_USAGE" });
+    if (!res.ok) return;
+    const mb = res.bytes / (1024 * 1024);
+    $("capUsage").textContent =
+      "Stored: " + res.shots + " screenshot" + (res.shots === 1 ? "" : "s") + ", data layers of " + res.pages + " page load" + (res.pages === 1 ? "" : "s") +
+      ", " + res.snaps + " snapshot" + (res.snaps === 1 ? "" : "s") + " (" + (mb < 0.1 ? Math.round(res.bytes / 1024) + " KB" : mb.toFixed(1) + " MB") + ").";
+    $("BtnCapClear").disabled = !(res.shots || res.pages || res.snaps);
+  }
+
+  async function loadCapture() {
+    const items = await chrome.storage.local.get(McpPageState.SETTINGS_KEY);
+    const settings = McpPageState.mergeSettings(items[McpPageState.SETTINGS_KEY]);
+    showCapture(settings);
+    setStatus($("capStatus"), captureSummary(settings));
+    showUsage();
+  }
+
+  ["capDataLayer", "capSdk", "capCookies", "capShot", "capShotKeep"].forEach((id) => $(id).addEventListener("change", saveCapture));
+  ["capLayerNames", "capWatches"].forEach((id) => {
+    $(id).addEventListener("input", saveCapture);
+    // Show the paths as they were understood once the field is left.
+    $(id).addEventListener("blur", () => showCapture(readCapture().settings));
+  });
+  $("BtnCapClear").addEventListener("click", async () => {
+    if (!window.confirm("Delete every captured data layer, snapshot and screenshot? The events stay.")) return;
+    const res = await send({ type: "MCP_CLEAR_PAGE_STATE" });
+    setStatus($("capStatus"), res.ok ? "Deleted " + res.removed + " stored item" + (res.removed === 1 ? "" : "s") + "." : res.error, !res.ok);
+    showUsage();
+  });
+
+  loadCapture();
   prefillOpen();
   loadTabs();
   if (location.hash) document.querySelector(location.hash)?.scrollIntoView();

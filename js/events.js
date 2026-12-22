@@ -312,7 +312,7 @@
           if (!Number.isFinite(ts)) return;
 
           if (sdk === "einstein") {
-            bySite[site].push(einsteinEvent(site, key, index, ts, capturedAt, statusCode, payload, requestUrl, entry.etmc, entry.click));
+            bySite[site].push(einsteinEvent(site, key, index, ts, capturedAt, statusCode, payload, requestUrl, entry.etmc, entry.click, entry.pageState));
             total += 1;
             return;
           }
@@ -335,6 +335,8 @@
             response: entry.response && typeof entry.response === "object" ? entry.response : null,
             // Data Cloud context summary (interaction, page type, SDK errors), shared by a batch's events.
             dcContext: entry.dcContext && typeof entry.dcContext === "object" ? entry.dcContext : null,
+            // Page state summary (data layer position, snapshot keys, screenshot), when capture was on.
+            pageState: entry.pageState && typeof entry.pageState === "object" ? entry.pageState : null,
             // A batch's nested events lose the batch's top level, so fall back to it.
             ...userFields(getUser(nestedPayload) || getUser(payload)),
           });
@@ -349,7 +351,7 @@
   }
 
   /** An Einstein Web Recommendations request as an explorer event. */
-  function einsteinEvent(site, key, index, ts, capturedAt, statusCode, payload, requestUrl, etmc, click) {
+  function einsteinEvent(site, key, index, ts, capturedAt, statusCode, payload, requestUrl, etmc, click, pageState) {
     const collect = Einstein ? Einstein.collectInfo(requestUrl) : null;
     const isClick = !!(Einstein && Einstein.clickInfo && Einstein.clickInfo(requestUrl));
     let user = getUser(payload);
@@ -379,6 +381,7 @@
     };
     if (etmc) event.etmc = etmc;
     if (click) event.click = click;
+    if (pageState && typeof pageState === "object") event.pageState = pageState;
     return event;
   }
 
@@ -390,10 +393,16 @@
     return { userKey: user ? user.key : "", userLabel: user ? user.label : "", userKnown: !!(user && user.known) };
   }
 
-  /** Stored responses and Data Cloud context: read one at a time, never with the event lists. */
+  /** Stored responses, Data Cloud context and page state: read one at a time, never with the event lists. */
   function isStoredDetailKey(key) {
     const k = String(key);
-    return k.indexOf("__mcp_resp__") === 0 || k.indexOf("__mcp_ctx__") === 0;
+    return (
+      k.indexOf("__mcp_resp__") === 0 ||
+      k.indexOf("__mcp_ctx__") === 0 ||
+      k.indexOf("__mcp_snap__") === 0 ||
+      k.indexOf("__mcp_dl__") === 0 ||
+      k.indexOf("__mcp_shot__") === 0
+    );
   }
 
   function isFailed(event) {

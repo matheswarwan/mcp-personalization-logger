@@ -1,5 +1,11 @@
 # Work in progress
 
+## 0.5.0 (2026-12-22): page state capture (branch `page-state-capture`, not uploaded)
+- Built: data layer, SDK state, cookies, watches (paths only) and screenshots with each event, all off by default; Page state tab in the Explorer and the popup; settings, usage and delete in Tools; "Include page state" in exports.
+- Checked: unit 83/83 (10 new), `page-state-e2e.mjs` 25/25 in Chrome for Testing 148 (headless, local site), smoke 13/13, Tools E2E passes. Not checked on a live site with a real GTM data layer or a real SDK.
+- Before release: package (`./package.sh`), update the store privacy tab from docs/chrome-web-store.md (new data stored: cookies, screenshots, page variables), package.
+- Not done (phase 2): data layer pushes as rows in the event timeline (needs a hook on `dataLayer.push`); snapshot at the exact send for Personalization (the page is read when webRequest sees the request, a few ms later); full-page or background-tab screenshots (debugger API); per-site capture list; value-level diff inside objects; iframes' screenshots are the tab's.
+
 ## 0.4.0 (2026-12-02): responses, Data Cloud context, Einstein clicks
 - Live in the Chrome Web Store (2026-12-02), `dist/interaction-studio-mcp-logger-v0.4.0.zip`. Includes the Einstein Web Recommendations work (feedback #1002) and everything in 0.3.0, which was never uploaded. No new permissions; adds `minimum_chrome_version` 111 and a MAIN-world content script (store note in docs/chrome-web-store.md).
 - Response tab in the Explorer and the popup (shared `js/response-view.js`), "N campaigns" badge on rows. Unit 63/63 (`tests/responses.test.mjs`, 8 new), smoke 13/13, live check on meublesrd.com (4 campaigns, 12 products, no page errors).

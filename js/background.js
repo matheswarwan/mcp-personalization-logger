@@ -1,4 +1,4 @@
-importScripts("sdk-config.js", "page-tools.js", "einstein.js", "responses.js", "dc-context.js");
+importScripts("sdk-config.js", "page-tools.js", "einstein.js", "responses.js", "dc-context.js", "page-state.js");
 
 console.log("Background js loaded..");
 
@@ -244,24 +244,29 @@ function finalizeRequest(requestId, statusCode, redirectUrl) {
     return;
   }
   pendingRequests.delete(requestId);
+  // Page state (off by default) was started in onBeforeRequest; the event waits for it.
+  const withState = (extra) => {
+    if (!pending.pageState) return saveEvent(pending.request, pending.payload, statusCode, extra);
+    pending.pageState.then((pageState) =>
+      saveEvent(pending.request, pending.payload, statusCode, pageState ? Object.assign({}, extra, { pageState }) : extra)
+    );
+  };
   if (pending.clickedOn) {
     // A click on a recommendation: keep the page it was clicked on and where it led.
     pending.clickedOn.then((clickedOn) => {
       const click = { clickedOn: clickedOn || pending.request.initiator || "" };
       if (redirectUrl) click.redirectUrl = redirectUrl;
-      saveEvent(pending.request, pending.payload, statusCode, { click });
+      withState({ click });
     });
     return;
   }
   if (pending.request.sdk === "einstein" && McpEinstein.collectInfo(pending.request.url)) {
     // Keep what _etmc holds on the page when the event was sent (org id, user_info,
     // email job / subscriber ids from an email click). Saved even if the read fails.
-    readEtmc(pending.request.tabId, pending.request.frameId).then((etmc) =>
-      saveEvent(pending.request, pending.payload, statusCode, etmc ? { etmc } : null)
-    );
+    readEtmc(pending.request.tabId, pending.request.frameId).then((etmc) => withState(etmc ? { etmc } : null));
     return;
   }
-  saveEvent(pending.request, pending.payload, statusCode);
+  withState(null);
 }
 
 /* ---------------- Event responses ---------------- */
@@ -450,6 +455,293 @@ async function readEtmc(tabId, frameId) {
   }
 }
 
+/* ---------------- Page state (js/page-state.js) ---------------- */
+
+const PAGE_STATE_TIMEOUT_MS = 4000;
+// Chrome allows two captureVisibleTab calls a second for the whole extension.
+const SHOT_MIN_GAP_MS = 520;
+// Events a tab sends within a second (a page load's burst) share one screenshot.
+const SHOT_SHARE_MS = 1000;
+const SHOT_MAX_WIDTH = 1280;
+const PRUNE_EVERY = 25;
+
+/** null = not read yet. Read once and refreshed when the settings change. */
+let captureSettingsCache = null;
+let captureSettingsRead = null;
+
+function captureSettings() {
+  if (!captureSettingsRead) {
+    captureSettingsRead = chrome.storage.local
+      .get(McpPageState.SETTINGS_KEY)
+      .then((items) => McpPageState.mergeSettings(items[McpPageState.SETTINGS_KEY]))
+      .catch(() => McpPageState.mergeSettings(null))
+      .then((settings) => (captureSettingsCache = settings));
+  }
+  return captureSettingsRead;
+}
+captureSettings();
+
+/**
+ * Starts the capture for a tracked request, or returns null when capture is off (so events
+ * are saved as before, without waiting). Resolves to the entry's pageState summary.
+ */
+function startPageState(request) {
+  if (!(request.tabId >= 0)) return null;
+  if (captureSettingsCache && !McpPageState.isOn(captureSettingsCache)) return null;
+  const req = { tabId: request.tabId, frameId: request.frameId, initiator: request.initiator || "" };
+  return captureSettings()
+    .then((settings) => (McpPageState.isOn(settings) ? capturePageState(req, settings) : null))
+    .catch((e) => {
+      console.warn("Page state capture failed", e);
+      return null;
+    });
+}
+
+async function capturePageState(req, settings) {
+  const out = { at: Date.now() };
+  const tab = chrome.tabs.get(req.tabId).catch(() => null);
+  const jobs = [];
+  // The screenshot first: it is the part that dates fastest.
+  if (settings.screenshot.enabled) {
+    jobs.push(
+      takeScreenshot(req.tabId, tab).then((shot) => {
+        if (shot.key) out.shot = shot.key;
+        else out.shotNote = shot.note;
+      })
+    );
+  }
+  if (McpPageState.needsPage(settings)) jobs.push(readPageState(req, settings, out));
+  if (settings.cookies !== "off") jobs.push(readCookies(req, settings, tab, out));
+  await Promise.race([Promise.allSettled(jobs), delay(PAGE_STATE_TIMEOUT_MS)]);
+  prunePageStateSometimes(settings);
+  // A copy: a part that answers after the timeout must not change a saved entry.
+  return JSON.parse(JSON.stringify(out));
+}
+
+/** Data layers, SDK state and watches, read in the frame that sent the request. */
+async function readPageState(req, settings, out) {
+  let result = null;
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: req.tabId, frameIds: [req.frameId >= 0 ? req.frameId : 0] },
+      world: "MAIN",
+      // Without this Chrome waits for the page to finish loading, and the page has moved on.
+      injectImmediately: true,
+      func: McpPageState.collectPageState,
+      args: [McpPageState.pageOptions(settings)],
+    });
+    result = results && results[0] && results[0].result;
+  } catch (e) {
+    out.error = "The page could not be read: " + String((e && e.message) || e).slice(0, 300);
+    return;
+  }
+  if (!result || typeof result !== "object") {
+    out.error = "The page could not be read.";
+    return;
+  }
+  out.pageUrl = String(result.url || "").slice(0, 2000);
+  const layers = Array.isArray(result.layers) ? result.layers.filter((l) => l && typeof l.name === "string") : [];
+  const missing = layers.filter((l) => l.missing).map((l) => l.name);
+  if (missing.length) out.missing = missing;
+  const parts = {};
+  const saves = [];
+  const save = (part, value, identity) =>
+    saves.push(saveSnap(part, value, identity).then((key) => key && (parts[part] = key)));
+
+  const dlKey = McpPageState.dlKey(result.pageId);
+  if (dlKey && layers.some((l) => l.kind === "array")) {
+    // The counts come from the page, so the event has them even if the write is still queued.
+    out.dl = { key: dlKey, counts: McpPageState.appendLayers(null, result).counts };
+    storageWriteQueue = storageWriteQueue
+      .then(async () => {
+        const stored = (await chrome.storage.local.get(dlKey))[dlKey];
+        const next = McpPageState.appendLayers(stored, result);
+        if (next.changed) await chrome.storage.local.set({ [dlKey]: next.record });
+      })
+      .catch((e) => console.error("Failed to store the data layer", e));
+  }
+  const objects = layers.filter((l) => l.kind === "object");
+  if (objects.length) {
+    const value = {};
+    objects.forEach((l) => (value[l.name] = l.value));
+    save("layers", value);
+  }
+  if (result.sdk && typeof result.sdk === "object") save("sdk", result.sdk);
+  if (Array.isArray(result.watches) && result.watches.length) save("watches", result.watches);
+  await Promise.all(saves);
+  if (Object.keys(parts).length) out.parts = Object.assign(out.parts || {}, parts);
+}
+
+/** Cookies the page gets (HttpOnly ones included), from the cookie store. */
+async function readCookies(req, settings, tabPromise, out) {
+  try {
+    const tab = await tabPromise;
+    let origin = "";
+    try {
+      origin = new URL(req.initiator).origin;
+    } catch (_) {}
+    // The tab's page when it is the one that sent the request; else the frame's origin.
+    const tabUrl = (tab && tab.url) || "";
+    const url = origin && tabUrl.indexOf(origin + "/") !== 0 ? origin + "/" : tabUrl.split("#")[0];
+    if (!/^https?:/.test(url)) return;
+    const rows = McpPageState.cookieRows(await chrome.cookies.getAll({ url }), settings.cookies);
+    const key = await saveSnap("cookies", { mode: settings.cookies, url, cookies: rows }, [settings.cookies, McpPageState.cookieIdentity(rows)]);
+    if (key) out.parts = Object.assign(out.parts || {}, { cookies: key });
+  } catch (e) {
+    out.cookieNote = "Cookies could not be read: " + String((e && e.message) || e).slice(0, 200);
+  }
+}
+
+/** hash -> storage key of the snapshots already stored. Read from storage once per worker start. */
+let snapIndex = null;
+
+function loadSnapIndex() {
+  if (!snapIndex) {
+    snapIndex = (async () => {
+      const index = new Map();
+      try {
+        if (typeof chrome.storage.local.getKeys === "function") {
+          (await chrome.storage.local.getKeys()).forEach((key) => {
+            const hash = McpPageState.snapHashOf(key);
+            if (hash) index.set(hash, key);
+          });
+        }
+      } catch (_) {}
+      return index;
+    })();
+  }
+  return snapIndex;
+}
+
+/**
+ * Stores a snapshot once per distinct value and returns its key. identity (optional) is
+ * what makes two snapshots the same, when that is less than the whole value.
+ */
+async function saveSnap(part, value, identity) {
+  try {
+    const hash = McpPageState.hash(part + "\n" + JSON.stringify(identity === undefined ? value : identity));
+    const index = await loadSnapIndex();
+    if (index.has(hash)) return index.get(hash);
+    const at = Date.now();
+    const key = McpPageState.snapKey(at, hash);
+    index.set(hash, key);
+    await chrome.storage.local.set({ [key]: { part, at, value: McpPageState.capValue(value) } });
+    return key;
+  } catch (e) {
+    console.error("Failed to store a page state snapshot", e);
+    return "";
+  }
+}
+
+/** tabId -> { at, result: Promise<{ key } | { note }> } */
+const shotByTab = new Map();
+let lastShotAt = 0;
+
+function takeScreenshot(tabId, tabPromise) {
+  const now = Date.now();
+  const recent = shotByTab.get(tabId);
+  if (recent && now - recent.at < SHOT_SHARE_MS) return recent.result;
+  if (now - lastShotAt < SHOT_MIN_GAP_MS) {
+    return Promise.resolve({ note: "No screenshot: another tab was captured in the same half second, and Chrome allows two a second." });
+  }
+  lastShotAt = now;
+  const result = (async () => {
+    try {
+      const tab = await tabPromise;
+      if (!tab) return { note: "No screenshot: the tab was gone." };
+      if (!tab.active) return { note: "No screenshot: the tab was in the background. Chrome can only capture the tab that is showing." };
+      const capture = () => chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 80 });
+      let captured;
+      try {
+        captured = await capture();
+      } catch (_) {
+        // Chrome refuses while the page has not painted yet ("image readback failed"),
+        // which is when a page load's first event is sent: try once more.
+        await delay(300);
+        lastShotAt = Date.now();
+        captured = await capture();
+      }
+      const image = await shrinkScreenshot(captured);
+      const key = McpPageState.shotKey(now);
+      await chrome.storage.local.set({
+        [key]: { at: now, pageUrl: String(tab.url || "").slice(0, 2000), width: image.width, height: image.height, dataUrl: image.dataUrl },
+      });
+      return { key };
+    } catch (e) {
+      return { note: "No screenshot: " + String((e && e.message) || e).slice(0, 200) };
+    }
+  })();
+  shotByTab.set(tabId, { at: now, result });
+  if (shotByTab.size > 200) shotByTab.delete(shotByTab.keys().next().value);
+  return result;
+}
+
+/** At most 1280 px wide, JPEG: about 80 to 150 KB for a desktop viewport. */
+async function shrinkScreenshot(dataUrl) {
+  const bitmap = await createImageBitmap(await (await fetch(dataUrl)).blob());
+  const scale = Math.min(1, SHOT_MAX_WIDTH / bitmap.width);
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = new OffscreenCanvas(width, height);
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+  const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.6 });
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return { width, height, dataUrl: "data:image/jpeg;base64," + btoa(binary) };
+}
+
+let capturesSincePrune = PRUNE_EVERY;
+
+/** Removes the oldest stored page state beyond the limits, every few captures. */
+function prunePageStateSometimes(settings) {
+  if (++capturesSincePrune < PRUNE_EVERY || typeof chrome.storage.local.getKeys !== "function") return;
+  capturesSincePrune = 0;
+  chrome.storage.local
+    .getKeys()
+    .then(async (keys) => {
+      const remove = McpPageState.pruneKeys(keys, {
+        shot: settings.screenshot.keep,
+        dl: McpPageState.KEEP.dl,
+        snap: McpPageState.KEEP.snap,
+      });
+      if (!remove.length) return;
+      await chrome.storage.local.remove(remove);
+      const index = await loadSnapIndex();
+      remove.forEach((key) => index.delete(McpPageState.snapHashOf(key)));
+    })
+    .catch((e) => console.warn("Could not prune page state", e));
+}
+
+function forgetPageStateCaches() {
+  snapIndex = null;
+  shotByTab.clear();
+}
+
+/** How much page state is stored: { shots, pages, snaps, bytes }. */
+async function pageStateUsage() {
+  const local = chrome.storage.local;
+  const all = typeof local.getKeys === "function" ? await local.getKeys() : Object.keys(await local.get(null));
+  const keys = all.filter(McpPageState.isStateKey);
+  return {
+    shots: keys.filter((k) => k.indexOf(McpPageState.SHOT_PREFIX) === 0).length,
+    pages: keys.filter((k) => k.indexOf(McpPageState.DL_PREFIX) === 0).length,
+    snaps: keys.filter((k) => k.indexOf(McpPageState.SNAP_PREFIX) === 0).length,
+    bytes: keys.length ? await local.getBytesInUse(keys) : 0,
+  };
+}
+
+/** Deletes every stored data layer, snapshot and screenshot. Events keep their short summary. */
+async function clearPageState() {
+  const local = chrome.storage.local;
+  const all = typeof local.getKeys === "function" ? await local.getKeys() : Object.keys(await local.get(null));
+  const keys = all.filter(McpPageState.isStateKey);
+  if (keys.length) await local.remove(keys);
+  forgetPageStateCaches();
+  return { removed: keys.length };
+}
+
 chrome.webRequest.onBeforeRequest.addListener(
   function (request) {
     if (!isTrackedEventRequest(request)) {
@@ -470,6 +762,9 @@ chrome.webRequest.onBeforeRequest.addListener(
         payload: payload,
         // Einstein recommendation click: a navigation, so the tab still shows the page clicked on.
         clickedOn: McpEinstein.clickInfo(request.url) ? clickedOnPage(request) : null,
+        // Null unless page state capture is on (Tools). Started now, while the page is
+        // still as it was when the event was sent.
+        pageState: startPageState(request),
       });
     } catch (e) {
       console.error("Failed to parse tracked event request", request.url, e);
@@ -1056,10 +1351,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return reply(clearSiteData(message.tabId, message.scope === "all" ? "all" : "sdk", !!message.reload));
   }
 
+  if (type === "MCP_PAGE_STATE_USAGE" && fromExtensionPage) return reply(pageStateUsage());
+  if (type === "MCP_CLEAR_PAGE_STATE" && fromExtensionPage) return reply(clearPageState());
+
   if (type === "MCP_CLEAR_EVENTS_KEEP_SETTINGS") {
-    readMcpSettings().then((settings) => {
+    // Captured page state goes with the events; SDK Tools and capture settings stay.
+    Promise.all([readMcpSettings(), captureSettings()]).then(([settings, capture]) => {
       chrome.storage.local.clear(() => {
-        chrome.storage.local.set({ [MCP_SETTINGS_KEY]: settings }, () => {
+        forgetPageStateCaches();
+        chrome.storage.local.set({ [MCP_SETTINGS_KEY]: settings, [McpPageState.SETTINGS_KEY]: capture }, () => {
           syncSdkDnrRules(settings).finally(() => sendResponse({ ok: true }));
         });
       });
@@ -1071,6 +1371,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[McpPageState.SETTINGS_KEY]) {
+    captureSettingsCache = McpPageState.mergeSettings(changes[McpPageState.SETTINGS_KEY].newValue);
+    captureSettingsRead = Promise.resolve(captureSettingsCache);
+  }
   if (area !== "local" || !changes[MCP_SETTINGS_KEY]) return;
   const settings = mergeSettings(changes[MCP_SETTINGS_KEY].newValue);
   syncSdkDnrRules(settings).catch((e) => console.error(e));

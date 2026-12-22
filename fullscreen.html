@@ -46,6 +46,7 @@
                 <label><input type="radio" name="fsExportScope" value="all-sites" /> All sites, same filters (<span id="fsExportAllCount">0</span>)</label>
               </fieldset>
               <label class="ex-export-mask"><input type="checkbox" id="fsExportMask" checked /> Hide personal data (emails, names, phone, address, tokens)</label>
+              <label class="ex-export-mask" title="For events captured with page state: the data layer entries pushed since the previous event, SDK state, cookies and watches. Screenshots are never exported."><input type="checkbox" id="fsExportState" /> Include page state (no screenshots)</label>
               <div class="ex-export-actions">
                 <button class="btn btn-primary" type="button" data-export="agent" role="menuitem">Copy for agent (Markdown)</button>
                 <button class="btn" type="button" data-export="md" role="menuitem">Download Markdown</button>
@@ -189,6 +190,8 @@
     <script src="./js/dc-context.js"></script>
     <script src="./js/events.js"></script>
     <script src="./js/response-view.js"></script>
+    <script src="./js/page-state.js"></script>
+    <script src="./js/page-state-view.js"></script>
     <script src="./js/exporters.js"></script>
     <script src="./js/fullscreen.js"></script>
   </body>

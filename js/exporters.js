@@ -44,6 +44,13 @@
 
   // GET beacons carry the whole payload base64-encoded in ?event=. The decoded
   // payload is exported separately, so drop the blob from the URL.
+  /** Page state with personal data hidden: the usual masking, and every cookie value (a cookie can be a login session). */
+  function maskPageState(data) {
+    const out = maskValue(data);
+    if (out && Array.isArray(out.cookies)) out.cookies = out.cookies.map((c) => (c && typeof c === "object" ? Object.assign({}, c, { value: MASK }) : c));
+    return out;
+  }
+
   function shortenRequestUrl(url) {
     if (!url) return "";
     try {
@@ -144,6 +151,8 @@
         const etmc = { loaded: !!event.etmc.loaded, value: event.etmc.value };
         row.etmc = mask ? maskValue(etmc) : etmc;
       }
+      // Set by the Explorer when "Include page state" is ticked (js/page-state-view.js load).
+      if (event.pageStateData) row.pageState = mask ? maskPageState(event.pageStateData) : event.pageStateData;
       return row;
     });
 
@@ -335,6 +344,24 @@
           g
         );
       }
+      if (e.pageState) {
+        let stateJson = JSON.stringify(e.pageState, null, 2) || "null";
+        let stateCut = 0;
+        if (maxChars && stateJson.length > maxChars) {
+          stateCut = stateJson.length - maxChars;
+          stateJson = stateJson.slice(0, maxChars);
+        }
+        const g = fence(stateJson);
+        lines.push(
+          "",
+          "Page state when it was sent (data layer entries pushed since the previous captured event, SDK state, cookies, watches):",
+          "",
+          g + "json",
+          stateJson,
+          g
+        );
+        if (stateCut) lines.push("", "(Page state cut short: " + stateCut + " more characters.)");
+      }
       lines.push("");
     });
 
@@ -414,6 +441,9 @@
               ":</p><pre>" +
               esc(JSON.stringify(e.etmc.value, null, 2) || "null") +
               "</pre>"
+            : "") +
+          (e.pageState
+            ? "<p>Page state when it was sent:</p><pre>" + esc(JSON.stringify(e.pageState, null, 2) || "null") + "</pre>"
             : "") +
           "</details>"
         );

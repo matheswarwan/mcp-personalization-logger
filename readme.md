@@ -52,6 +52,20 @@ When a collect request is sent, the extension also reads `window._etmc` on that 
 
 Every event has a **Source** badge: **IS** for Interaction Studio (Personalization), **DC** for the Data Cloud Web SDK and **EWR** for Einstein Web Recommendations. Einstein events get their own entry in the site list (`<site> | Einstein Recs (org: <MID>)`), and the Explorer's **Source** filter and **Group by Source** split the stream by product.
 
+## Page state
+
+The extension can keep what the page held when each event was sent: its data layer, SDK state, cookies, values you choose to watch, and a screenshot. It is **off by default**; turn the parts you want on in **Tools > Page state capture**. It applies to every site where events are logged, and events captured with it get a **Page state** tab in the Event Explorer and the popup, and a "state" or "state + shot" badge in the lists.
+
+- **Data layer:** `window.dataLayer`, or the names you list (`digitalData`, `utag_data`, a path such as `tc_vars`). An array is stored once per page load, and each event remembers how many entries it held, so twenty events on a page cost one copy. The tab lists the entries pushed since the previous event on that page first, with earlier ones folded. A data layer that is an object is stored again only when it changes. DOM elements, functions and circular references are replaced with short notes such as `(element <button#buy.btn>)`.
+- **SDK state:** `SalesforceInteractions.getAnonymousId()`, `getConsents()`, `getSitemapResult()` and `getCookieDomain()`, `Evergage.getConfig()` and `getCurrentPage()`, and the data on `_etmc`. No function that sends anything is called.
+- **Cookies:** the SDK cookies only (`_evga_…`, `_sfid_…`), or every cookie the page gets, HttpOnly ones included.
+- **Watches:** paths from `window`, one per line, such as `digitalData.page.category`, `OnetrustActiveGroups` or `SalesforceInteractions.getSitemapResult().currentPage`. A path is names, dots, `[0]`, `["key"]`, and `()` to call a function without arguments; it is read as a path, never run as code. A function you list is called on every event, so list only ones that read.
+- **Screenshot:** the visible part of the tab, at most 1280 px wide (about 100 KB). Chrome can only capture the tab that is showing, so events from background tabs get none (the tab says why). Events a tab sends within a second share one screenshot, and the latest 200 are kept (you can change the number).
+
+SDK state, cookies and watches are stored once per distinct value, and the tab marks what is new or changed since the previous event. The page is read as soon as the extension sees the request, a few milliseconds after the SDK sent it. **Copy JSON** on the tab copies what it shows.
+
+Page state stays in the browser, apart from the event lists. The oldest is removed past 200 screenshots, 300 page loads of data layer and 1,500 snapshots; **Delete captured page state** in Tools removes it all and keeps the events, and **Clear all** removes it with the events. A screenshot holds whatever was on screen and "all cookies" can include login sessions, so turn on only what you need.
+
 ## Export
 
 In the Event Explorer, **Export** works on the events in the current view (the selected site with the current filters) or on all sites with the same filters:
@@ -61,7 +75,9 @@ In the Event Explorer, **Export** works on the events in the current view (the s
 - **Download JSON:** the same data as JSON (`summary` plus `events`), for scripts or other tools.
 - **Download HTML report:** a single HTML file that works offline and needs no scripts: summary, pages, and one expandable entry per event. It follows the system's light or dark mode.
 
-**Hide personal data** is on by default. It replaces email addresses (anywhere, including URL-encoded ones in page URLs) and the values of fields such as email, phone, first and last name, address, postal code, birth date, password, token and cookie with `[masked]`. Turn it off if you need the real values.
+**Include page state** (off by default) adds, for events captured with it, the data layer entries pushed since the previous captured event, SDK state, cookies and watches. Screenshots are never exported; download one from the Page state tab.
+
+**Hide personal data** is on by default. With page state included it also hides every cookie value. It replaces email addresses (anywhere, including URL-encoded ones in page URLs) and the values of fields such as email, phone, first and last name, address, postal code, birth date, password, token and cookie with `[masked]`. Turn it off if you need the real values.
 
 **Select several events:** tick the box on each row (Shift+click ticks a range, Ctrl or Cmd+click ticks a row, `x` ticks the event shown, the header box ticks everything in the view, Esc clears). Ticks stay when you change site or filters, so you can collect events from several sites. The bar above the list copies them for an agent or as JSON, or downloads them as JSON, Markdown or an HTML report; **Mask PII** hides personal data, as in Export. Export also offers **Selected** as its scope.
 
@@ -100,9 +116,10 @@ An edited file over 1,400 KB is too large to serve that way. Then the CDN SDK is
 
 ## Tools
 
-**Tools** (in the top bar, and **Tools for this tab** in the popup) has four parts:
+**Tools** (in the top bar, and **Tools for this tab** in the popup) has five parts:
 
 - **Decode a payload:** paste a whole beacon URL, the `event=` value (base64, URL-encoded or base64url), a form body or JSON, and see the JSON. The Explorer's **Decode** button opens it.
+- **Page state capture:** what to keep with each event (data layer, SDK state, cookies, watches, screenshot), how much is stored, and **Delete captured page state**. See Page state above.
 - **Open a page with the SDK:** enter a page and an SDK script (`evergage.min.js`, `c360a.min.js` or a self-hosted copy), then **Inject SDK & open page**. The page opens in a new tab with that SDK, even if the page has none. In that tab the page's own SDK is blocked and its Content-Security-Policy header is removed, while the tab stays on the same site (subdomains included). The site's console says what happened.
 - **SDK on this tab:** **Read SDK info** reads `SalesforceInteractions`, `Evergage` and `_etmc` (Einstein Web Recommendations, data only) on the chosen tab. It calls their get, is and has functions that take no arguments, such as `getAnonymousId()` and `getConsents()` (marked "doc", documented by Salesforce), shows their values and properties, and lists the other functions without calling them. Functions whose names suggest a server request (recommendations, campaigns, send, fetch) are never called. **Copy as JSON** copies the result.
 - **Cookies on this tab's site:** **Show cookies** lists every cookie the page gets, SDK cookies (`_evga_…`, `_sfid_…`) first. **Clear SDK cookies** makes you a new anonymous visitor; **Clear all cookies and site storage** also removes the other cookies (including ones on a parent domain) and the page's localStorage and sessionStorage. The tab reloads afterwards unless you untick it.
@@ -117,5 +134,6 @@ While SDK Tools is on, the extension keeps those page notes itself, so there is 
 
 - Unit tests for the export code: `cd tests && npm test` (Node's built-in test runner, no install needed).
 - Browser smoke test (loads the unpacked extension in Chrome with Puppeteer): `cd tests && npm install && npm run test:smoke`. Optional environment variables: `CHROME_PATH` (a local Chrome or Chromium), `HEADLESS=1`, and `CHROME_ARGS` (for example `--no-sandbox` where the sandbox is unavailable).
+- Page state end-to-end test (data layer, SDK state, cookies, watches and screenshots on a local site, in a real Chrome): `cd tests && npm run test:e2e-state`.
 - Chrome Web Store privacy text (permission justifications): `docs/chrome-web-store.md`.
 - Package a release: `./package.sh` writes `dist/interaction-studio-mcp-logger-v<version>.zip`, without tests and dev files.

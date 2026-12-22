@@ -29,7 +29,7 @@
     <main class="st-page">
       <div class="st-intro">
         <h1>Tools</h1>
-        <p>Decode a payload, open a page with the SDK, see what the SDK on a page knows, and clear a site's cookies.</p>
+        <p>Decode a payload, capture the page's state with each event, open a page with the SDK, see what the SDK on a page knows, and clear a site's cookies.</p>
       </div>
 
       <section class="st-row" id="decode">
@@ -45,6 +45,81 @@
             <button class="btn btn-sm" id="BtnDecodeCopy" type="button">Copy JSON</button>
             <button class="btn btn-sm" id="BtnDecodeDownload" type="button">Download</button>
           </div>
+        </div>
+      </section>
+
+      <section class="st-row" id="capture">
+        <div class="st-row-label">
+          <h2>Page state capture</h2>
+          <p>Keep what the page held when each event was sent. Everything here is off until you turn it on, and applies to every site where events are logged.</p>
+        </div>
+        <div class="st-row-body">
+          <label class="tl-check tl-opt"><input type="checkbox" id="capDataLayer" /> Data layer</label>
+          <div class="tl-sub">
+            <label class="field-label" for="capLayerNames">Variable names, separated by commas</label>
+            <input class="input mono" id="capLayerNames" type="text" spellcheck="false" placeholder="dataLayer, digitalData, utag_data" />
+            <p class="hint">
+              An array such as <code>dataLayer</code> is stored once per page load, and each event
+              remembers how many entries it held. An object such as <code>digitalData</code> is
+              stored again only when it changes.
+            </p>
+          </div>
+
+          <label class="tl-check tl-opt"><input type="checkbox" id="capSdk" /> SDK state</label>
+          <div class="tl-sub">
+            <p class="hint">
+              <code>SalesforceInteractions.getAnonymousId()</code>, <code>getConsents()</code>,
+              <code>getSitemapResult()</code>, <code>getCookieDomain()</code>,
+              <code>Evergage.getConfig()</code>, <code>getCurrentPage()</code> and the data on
+              <code>_etmc</code>.
+            </p>
+          </div>
+
+          <label class="tl-opt" for="capCookies">Cookies</label>
+          <select class="input" id="capCookies">
+            <option value="off">Off</option>
+            <option value="sdk">SDK cookies only (_evga_, _sfid_)</option>
+            <option value="all">All cookies the page gets</option>
+          </select>
+          <p class="hint">
+            "All" includes HttpOnly cookies, which can be login sessions. They stay in this
+            browser, and exports hide cookie values while "Hide personal data" is ticked.
+          </p>
+
+          <label class="tl-opt" for="capWatches">Watches, one per line</label>
+          <textarea class="input mono" id="capWatches" rows="3" spellcheck="false" placeholder="digitalData.page.category&#10;SalesforceInteractions.getSitemapResult().currentPage&#10;OnetrustActiveGroups"></textarea>
+          <p class="hint">
+            A path from <code>window</code>: names, dots, <code>[0]</code>, <code>["key"]</code>,
+            and <code>()</code> to call a function without arguments. The function is called
+            each time an event is sent, so list only functions that read.
+          </p>
+          <p class="hint err" id="capErrors" hidden></p>
+
+          <label class="tl-check tl-opt"><input type="checkbox" id="capShot" /> Screenshot of the tab</label>
+          <div class="tl-sub">
+            <div class="tl-inline">
+              <label class="field-label" for="capShotKeep">Keep the latest</label>
+              <input class="input tl-num" id="capShotKeep" type="number" min="10" max="2000" step="10" />
+              <span class="hint">screenshots (about 100 KB each)</span>
+            </div>
+            <p class="hint">
+              The visible part of the page, and only while the tab is the one showing: events
+              from background tabs get none. A screenshot holds whatever is on screen,
+              including forms and account pages.
+            </p>
+          </div>
+
+          <div class="tl-actions">
+            <span class="hint" id="capStatus" role="status"></span>
+          </div>
+          <div class="tl-actions">
+            <span class="hint" id="capUsage"></span>
+            <button class="btn btn-sm btn-danger" id="BtnCapClear" type="button">Delete captured page state</button>
+          </div>
+          <p class="hint">
+            Captured state shows in the Event Explorer and the popup, in an event's Page state
+            tab. "Clear all" there deletes it with the events.
+          </p>
         </div>
       </section>
 
@@ -130,6 +205,7 @@
     <script src="./js/moment-with-locales.min.js"></script>
     <script src="./js/json-viewer.js"></script>
     <script src="./js/decode.js"></script>
+    <script src="./js/page-state.js"></script>
     <script src="./js/tools.js"></script>
   </body>
 </html>

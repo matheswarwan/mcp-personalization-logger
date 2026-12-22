@@ -114,3 +114,24 @@
     width: 40%;
   }
 }
+
+/* Page state capture */
+.tl-opt {
+  display: flex;
+  margin: 14px 0 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tl-opt:first-child {
+  margin-top: 0;
+}
+
+.tl-sub {
+  margin: 6px 0 0 22px;
+}
+
+.tl-num {
+  width: 90px;
+}

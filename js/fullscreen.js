@@ -12,8 +12,9 @@
     customFrom: null,
     customTo: null,
     selectedEventId: null,
-    // Event details tab: "payload", or "extra" (Response for Personalization, Context for Data Cloud).
-    detailTab: /^(extra|response)$/.test(readPref("mcpDetailTab", "payload")) ? "extra" : "payload",
+    // Event details tab: "payload", "extra" (Response for Personalization, Context for Data
+    // Cloud) or "state" (Page state, for events captured with it).
+    detailTab: readDetailTab(),
     // Ticked events (ids), kept across filters and site changes.
     checked: new Set(),
     lastCheckedId: null,
@@ -52,6 +53,11 @@
   const FACETS = ["user", "action", "pageType", "sdk"];
   const SERIES_SLOTS = 5;
   const OTHER_KEY = "__other__";
+
+  function readDetailTab() {
+    const tab = readPref("mcpDetailTab", "payload");
+    return tab === "state" ? "state" : /^(extra|response)$/.test(tab) ? "extra" : "payload";
+  }
 
   function readPref(key, fallback) {
     try {
@@ -299,7 +305,18 @@
       flashElementLabel(triggerBtn, "No events to export");
       return;
     }
-    const model = buildModel(events, source.label, mask, source.noFilters);
+    // Page state is read from storage only when asked for: it can be large.
+    const withState = document.getElementById("fsExportState").checked && events.some((ev) => ev.pageState);
+    let exported = events;
+    if (withState) {
+      const all = allEvents();
+      exported = await Promise.all(
+        events.map(async (ev) =>
+          ev.pageState ? Object.assign({}, ev, { pageStateData: await McpPageStateView.load(ev, { events: all, compact: true }) }) : ev
+        )
+      );
+    }
+    const model = buildModel(exported, source.label, mask, source.noFilters);
     const base = "mcp-events-" + source.slug + "-" + McpExport.fileStamp();
 
     if (kind === "agent") {
@@ -733,7 +750,7 @@
       `<span class="fs-event-time" title="${escapeHtml(moment(event.ts).format("YYYY-MM-DD HH:mm:ss.SSS"))}">${escapeHtml(moment(event.ts).format("HH:mm:ss.SSS"))}</span>` +
       `<span class="ex-col-status">${statusBadge(event.statusCode)}</span>` +
       `<span class="ex-col-src">${sourceBadge(event.sdk)}</span>` +
-      `<span class="ex-col-action"><span class="fs-event-action">${escapeHtml(event.action)}</span>${sub || event.response || event.dcContext ? `<span class="fs-event-sub">${McpResponseView.badge(event)}${escapeHtml(sub)}</span>` : ""}</span>` +
+      `<span class="ex-col-action"><span class="fs-event-action">${escapeHtml(event.action)}</span>${sub || event.response || event.dcContext || event.pageState ? `<span class="fs-event-sub">${McpResponseView.badge(event)}${McpPageStateView.badge(event)}${escapeHtml(sub)}</span>` : ""}</span>` +
       `<span class="ex-col-page fs-event-url" title="${escapeHtml(event.pageUrl || "")}">${escapeHtml(pagePath(event.pageUrl))}</span>` +
       "</div>"
     );
@@ -863,8 +880,13 @@
       "</dl>" +
       detailTabs(event);
 
-    if (McpResponseView.hasExtra(event) && state.detailTab === "extra") {
+    const tab = McpResponseView.tabFor(event, state.detailTab);
+    if (tab === "extra") {
       McpResponseView.render(document.getElementById("fsResponseMount"), event);
+      return;
+    }
+    if (tab === "state") {
+      McpPageStateView.render(document.getElementById("fsResponseMount"), event, allEvents());
       return;
     }
 
@@ -880,13 +902,13 @@
     }
   }
 
-  /** Payload / Response tabs for Personalization events; the payload alone for others. */
+  /** Payload / Response or Context / Page state tabs; the payload alone for events with neither. */
   function detailTabs(event) {
     const payload = einsteinDetail(event) + '<div class="fs-json" id="fsJsonMount"></div>';
-    if (!McpResponseView.hasExtra(event)) return payload;
+    if (!McpResponseView.hasTabs(event)) return payload;
     return (
       McpResponseView.tabsHtml(event, state.detailTab) +
-      (state.detailTab === "extra" ? '<div id="fsResponseMount" class="rv"></div>' : payload)
+      (McpResponseView.tabFor(event, state.detailTab) === "payload" ? payload : '<div id="fsResponseMount" class="rv"></div>')
     );
   }
 
@@ -1026,9 +1048,14 @@
       });
     });
 
-    /** On the Response or Context tab, Copy JSON and Download take what it shows; otherwise the payload. */
+    /** On the Response, Context or Page state tab, Copy JSON and Download take what it shows; otherwise the payload. */
     async function shownJson(event) {
-      if (McpResponseView.hasExtra(event) && state.detailTab === "extra") return McpResponseView.loadExtra(event);
+      const tab = McpResponseView.tabFor(event, state.detailTab);
+      if (tab === "extra") return McpResponseView.loadExtra(event);
+      if (tab === "state") {
+        const data = await McpPageStateView.load(event);
+        return data ? { data, kind: "page-state" } : null;
+      }
       return { data: event.payload, kind: "event" };
     }
 
@@ -1216,7 +1243,8 @@
     els.detail.addEventListener("click", (e) => {
       const tab = e.target.closest("[data-detail-tab]");
       if (tab) {
-        state.detailTab = tab.getAttribute("data-detail-tab") === "extra" ? "extra" : "payload";
+        const chosen = tab.getAttribute("data-detail-tab");
+        state.detailTab = chosen === "extra" || chosen === "state" ? chosen : "payload";
         writePref("mcpDetailTab", state.detailTab);
         renderDetail(findSelected());
         return;

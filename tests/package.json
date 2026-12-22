@@ -4,10 +4,11 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test exporters.test.mjs sdk-config.test.mjs events.test.mjs page-tools.test.mjs einstein.test.mjs responses.test.mjs dc-context.test.mjs",
+    "test": "node --test exporters.test.mjs sdk-config.test.mjs events.test.mjs page-tools.test.mjs einstein.test.mjs responses.test.mjs dc-context.test.mjs page-state.test.mjs",
     "test:smoke": "node extension-smoke.mjs",
     "test:e2e-sdk": "node sdk-inject-e2e.mjs",
-    "test:e2e-tools": "node tools-e2e.mjs"
+    "test:e2e-tools": "node tools-e2e.mjs",
+    "test:e2e-state": "node page-state-e2e.mjs"
   },
   "keywords": [],
   "author": "",
