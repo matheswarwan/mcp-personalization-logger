@@ -3,7 +3,7 @@
 ## 0.5.0 (2026-12-22): page state capture (branch `page-state-capture`, not uploaded)
 - Built: data layer, SDK state, cookies, watches (paths only) and screenshots with each event; on by default except watches and non-SDK cookies (user, 2026-12-22), screenshot taken 500 ms after the event (setting); Page state tab in the Explorer and the popup; settings, usage and delete in Tools; "Include page state" in exports (on by default, screenshots in JSON and HTML); Download JSON / MD / HTML on the event panel.
 - Checked: unit 84/84 (11 new), `page-state-e2e.mjs` 30/30 in Chrome for Testing 148 (headless, local site), smoke 13/13, Tools E2E passes. The user tried it on www.uat.alc.ca (screenshot at 0 ms showed a half-drawn page, hence the delay).
-- Before release: package (`./package.sh`), update the store privacy tab from docs/chrome-web-store.md (new data stored: cookies, screenshots, page variables), package.
+- Packaged: `dist/interaction-studio-mcp-logger-v0.5.0.zip`. Before upload: update the store privacy tab from docs/chrome-web-store.md (new data stored: cookies, screenshots, page variables), package.
 - Not done (phase 2): data layer pushes as rows in the event timeline (needs a hook on `dataLayer.push`); snapshot at the exact send for Personalization (the page is read when webRequest sees the request, a few ms later); full-page or background-tab screenshots (debugger API); per-site capture list; value-level diff inside objects; iframes' screenshots are the tab's.
 
 ## 0.4.0 (2026-12-02): responses, Data Cloud context, Einstein clicks
